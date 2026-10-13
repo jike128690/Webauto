@@ -1,0 +1,23 @@
+# 全局配置：站点/登录/超时，命令行可覆盖，如 login.password=xxx
+
+site:
+  url: "https://192.168.3.185/"
+  ignore_https_errors: true
+  headless: false
+
+login:
+  username: "admin"
+  password: "admin"
+  remember: true
+
+timing:
+  page_timeout_ms: 15000
+  wait_fallback_ms: 1500
+  login_timeout_ms: 10000
+  login_page_detect_ms: 5000
+
+log:
+  level: "INFO"
+  file: "log/app.log"
+  rotation: "10 MB"
+  retention: "7 days"
