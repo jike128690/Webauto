@@ -1,7 +1,7 @@
 # 全局配置：站点/登录/超时，命令行可覆盖，如 login.password=xxx
 
 site:
-  url: "https://192.168.3.185/"
+  url: "https://192.168.3.102/"
   ignore_https_errors: true
   headless: false
 

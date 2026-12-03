@@ -104,9 +104,9 @@ class BasePage:
         """获取元素可见文本。"""
         return self.page.locator(selector).first.inner_text()
 
-    def click(self, selector: str, click_count: int = 1) -> None:
-        """点击元素（可指定连击次数）。"""
-        self.page.click(selector, click_count=click_count)
+    def click(self, selector: str, click_count: int = 1, delay: float = 50) -> None:
+        """点击元素（可指定连击次数与连点间隔毫秒）。"""
+        self.page.click(selector, click_count=click_count, delay=delay)
 
     def dblclick(self, selector: str) -> None:
         """双击元素。"""

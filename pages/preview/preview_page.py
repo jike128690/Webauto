@@ -6,13 +6,18 @@ from time import sleep
 from ..base_page import BasePage
 from .extend_control import ExtendControl
 from .ptz_control import PTZControl
-from config import logger
+from .tool_box import ToolBox
+from config.logger import logger
 
 class PreviewPage(BasePage):
     """实时预览视图。"""
 
     ptz_control : PTZControl = PTZControl()
     extend_control : ExtendControl = ExtendControl()
+    tool_box : ToolBox = ToolBox()
+    open_left : str = "#open_left"
+    close_left : str = "#close_left"
+    
     _PTZ_DIR = {
         "up": "ptz_up", "rightup": "ptz_right_up", "right": "ptz_right",
         "rightdown": "ptz_right_down", "down": "ptz_down",
@@ -20,6 +25,8 @@ class PreviewPage(BasePage):
     }
     MAX_SPEED = 8
     MIN_SPEED = 1
+    _VIDEO_SIZE = {"fit": "fit_window", "default": "default_scale", "original": "original"}
+    _STREAM = {"main": "main_stream", "sub": "sub_stream"}
 
     def open(self) -> None:
         """点击导航进入本视图。"""
@@ -28,7 +35,7 @@ class PreviewPage(BasePage):
 
 
     def ptz_move(self, direction: str, count: int = 1) -> None:
-        """云台方向移动（up/rightup/right/rightdown/down/leftdown/left/leftup）。"""
+        """云台方向移动。"""
         sel = getattr(self.ptz_control, self._PTZ_DIR[direction])
         self.click(sel, click_count=count)
 
@@ -41,6 +48,7 @@ class PreviewPage(BasePage):
         """依次长按全部方向键。"""
         for attr in self._PTZ_DIR.values():
             self.press_and_hold(getattr(self.ptz_control, attr), duration_ms=duration_ms)
+            logger.info(f"云台 {attr}键 长按 {duration_ms/1000} 秒")
             sleep(duration_ms / 1000)  # 每个方向按住后停顿一段时间
 
     def ptz_zoom(self, amount: int = 1) -> None:
@@ -117,7 +125,7 @@ class PreviewPage(BasePage):
         return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
 
     def increase_speed(self, amount: int = 1) -> None:
-        """增大云台速度（每档向右拖 50px，最多到 8）。"""
+        """增大云台速度（每档向右拖 10px，最多到 8）。"""
         cx, cy = self._speed_handle()
         self.page.mouse.move(cx, cy)
         self.page.mouse.down()
@@ -129,7 +137,7 @@ class PreviewPage(BasePage):
         self.page.mouse.up()
 
     def decrease_speed(self, amount: int = 1) -> None:
-        """减小云台速度（每档向左拖 50px，最少到 1）。"""
+        """减小云台速度（每档向左拖 10px，最少到 1）。"""
         cx, cy = self._speed_handle()
         self.page.mouse.move(cx, cy)
         self.page.mouse.down()
@@ -192,3 +200,52 @@ class PreviewPage(BasePage):
     def extend_voice(self) -> None:
         """语音对讲。"""
         self.click(self.extend_control.func_voice)
+
+    def video_size(self, mode: str = "fit") -> None:
+        """切换画面尺寸（fit/default/original）。"""
+        self.click(getattr(self.tool_box, self._VIDEO_SIZE[mode]))
+
+    def video_switch_stream(self, stream: str = "main") -> None:
+        """切换码流（main/sub）。"""
+        self.click(getattr(self.tool_box, self._STREAM[stream]))
+
+    def video_fullscreen(self) -> None:
+        """全屏。"""
+        self.click(self.tool_box.fullscreen)
+
+    def video_eleczoom(self) -> None:
+        """局部放大。"""
+        self.click(self.tool_box.eleczoom)
+
+    def video_voice(self) -> None:
+        """开关声音。"""
+        self.click(self.tool_box.voice)
+
+    def video_record(self) -> None:
+        """手动录像。"""
+        self.click(self.tool_box.record)
+
+    def video_snap(self) -> None:
+        """抓图。"""
+        self.click(self.tool_box.snap)
+
+    def open_left(self) -> None:
+        """打开左侧栏。"""
+        self.click("#open_left")
+
+    def close_left(self) -> None:
+        """关闭左侧栏。"""
+        self.click("#close_left")
+
+    def video_draw_box(self, from_ratio: tuple[float, float] = (0.25, 0.25),
+                       to_ratio: tuple[float, float] = (0.75, 0.75)) -> None:
+        """在播放画面按住画框（起点拖对角到终点后松开）。"""
+        box = self.page.locator(self.tool_box.player_screen).bounding_box()
+        x1 = box["x"] + box["width"] * from_ratio[0]
+        y1 = box["y"] + box["height"] * from_ratio[1]
+        x2 = box["x"] + box["width"] * to_ratio[0]
+        y2 = box["y"] + box["height"] * to_ratio[1]
+        self.page.mouse.move(x1, y1)
+        self.page.mouse.down()
+        self.page.mouse.move(x2, y2, steps=10)
+        self.page.mouse.up()

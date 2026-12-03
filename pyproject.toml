@@ -5,5 +5,12 @@ requires-python = ">=3.12"
 dependencies = [
     "loguru>=0.7.3",
     "omegaconf>=2.3.1",
+    "opencv-python>=5.0.0.93",
     "playwright>=1.63.0",
+    "pyqt6>=6.11.0",
+]
+
+[dependency-groups]
+dev = [
+    "qt6-applications>=6.5.0.2.3",
 ]
