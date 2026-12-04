@@ -21,3 +21,27 @@ log:
   file: "log/app.log"
   rotation: "10 MB"
   retention: "7 days"
+
+# 设备接口（client/）：云台位置等设备 API，待确认后填充真实路径/鉴权
+device_api:
+  base_url: "https://192.168.3.102/"
+  timeout_ms: 5000
+  retries: 2
+
+# 阈值（assertions/）：先采真实曲线再定阈值，以下均为占位值待标定
+thresholds:
+  ptz:
+    magnitude_min_deg: 1.0      # 云台综合偏移达标下限（度）
+    stop_eps_deg: 0.1           # 连续采样变化量收敛阈值（度）
+    stop_count: 3               # 连续收敛采样次数
+    poll_interval_ms: 500       # 停止判定轮询间隔
+    poll_timeout_ms: 15000      # 停止判定轮询超时
+  vision:
+    brightness_delta_min: 5.0   # 光圈调节前后稳态亮度差下限（中位 ΔL）
+    freeze_max_mean_diff: 1.0   # 稳态窗平均相邻帧差低于此值判定画面冻结
+    baseline_window_ms: 2000    # 动作前基线窗口时长
+    steady_window_ms: 2000      # 动作后稳定窗口时长
+
+# 具名 ROI 区域（归一化 x/y/w/h，0~1）：避开死黑/过曝/HUD 遮挡，待真实页面标定
+roi:
+  center: {x: 0.30, y: 0.30, w: 0.40, h: 0.40}

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""验证脚本：读取全局配置，登录内网站点并验证页面对象。"""
+"""登录用例：读取全局配置，登录内网站点并验证浏览器层页面对象。"""
 
 import sys
 from pathlib import Path
@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright
 
 from config import cfg
 from config.logger import logger
-from pages.login.login_page import LoginPage
+from browser.login.login_page import LoginPage
 
 
 def login_page(login:LoginPage,browser,username:str,password:str):

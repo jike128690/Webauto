@@ -1,0 +1,111 @@
+# -*- coding: utf-8 -*-
+"""云台面板组件：方向移动、变倍/聚焦/光圈、预置位（定位 + 交互知识）。
+
+原 PTZControl 定位器 dataclass 并入本类（定位与操作同处），
+方向 -> 选择器改为直查表，去掉 direction->attr->getattr 三层间接。
+"""
+
+from time import sleep
+
+from config.logger import logger
+
+from ..base_component import BaseComponent
+
+
+class PTZPanel(BaseComponent):
+    """云台面板：方向键 + 变倍/聚焦/光圈标签页 + 预置位。"""
+
+    # ---- 定位器 ----
+    PTZ_ID_SEL = "#yun_id"
+    PTZ_UP_SEL = "#ptzup"
+    PTZ_RIGHT_UP_SEL = "#ptzrightup"
+    PTZ_RIGHT_SEL = "#ptz_right"
+    PTZ_RIGHT_DOWN_SEL = "#ptzrightdown"
+    PTZ_DOWN_SEL = "#ptzdown"
+    PTZ_LEFT_DOWN_SEL = "#ptzleftdown"
+    PTZ_LEFT_SEL = "#ptzleft"
+    PTZ_LEFT_UP_SEL = "#ptzleftup"
+    ZOOM_TAB = "变倍"
+    PTZ_ZOOM_ADD_SEL = "#ptz_zoomAdd"
+    PTZ_ZOOM_SUB_SEL = "#ptz_zoomSub"
+    FOCUS_LABEL_SEL = "#focuslbl"
+    PTZ_FOCUS_ADD_SEL = "#ptz_focusAdd"
+    PTZ_FOCUS_SUB_SEL = "#ptz_focusSub"
+    IRIS_TAB = "光圈"
+    PTZ_IRIS_ADD_SEL = "#ptz_irisAdd"
+    PTZ_IRIS_SUB_SEL = "#ptz_irisSub"
+    PRESET_LABEL = "预置位:"
+    PREPOINT_SEL = "#prepoint"
+    PRESET_CALL_TITLE = "调用预置点"
+    PRESET_SET_TITLE = "设置预置点"
+
+    # 方向 -> 选择器直查表
+    _DIR_SEL = {
+        "up": PTZ_UP_SEL, "rightup": PTZ_RIGHT_UP_SEL,
+        "right": PTZ_RIGHT_SEL, "rightdown": PTZ_RIGHT_DOWN_SEL,
+        "down": PTZ_DOWN_SEL, "leftdown": PTZ_LEFT_DOWN_SEL,
+        "left": PTZ_LEFT_SEL, "leftup": PTZ_LEFT_UP_SEL,
+    }
+    #: 合法方向名（供用例遍历）
+    DIRECTIONS = tuple(_DIR_SEL)
+
+    def move(self, direction: str, count: int = 1) -> None:
+        """云台方向移动（连点 count 次）。"""
+        with self.action_mark(f"ptz.move:{direction}"):
+            self.click(self._DIR_SEL[direction], click_count=count)
+
+    def move_and_hold(self, direction: str, duration_ms: int = 3000) -> None:
+        """云台方向移动并按住指定毫秒。"""
+        with self.action_mark(f"ptz.move_hold:{direction}"):
+            self.press_and_hold(self._DIR_SEL[direction], duration_ms=duration_ms)
+
+    def press_all(self, duration_ms: int = 3000) -> None:
+        """依次长按全部方向键。"""
+        for direction, sel in self._DIR_SEL.items():
+            with self.action_mark(f"ptz.press_all:{direction}"):
+                self.press_and_hold(sel, duration_ms=duration_ms)
+            logger.info(f"云台 {direction} 方向键长按 {duration_ms/1000} 秒")
+            sleep(duration_ms / 1000)  # 每个方向按住后停顿一段时间
+
+    def zoom(self, amount: int = 1) -> None:
+        """云台变倍（正=放大，负=缩小）。"""
+        sel = self.PTZ_ZOOM_ADD_SEL if amount > 0 else self.PTZ_ZOOM_SUB_SEL
+        with self.action_mark(f"ptz.zoom:{amount:+d}"):
+            self.page.get_by_text(self.ZOOM_TAB, exact=True).click()
+            self.click(sel, click_count=abs(amount))
+
+    def hold_zoom(self, duration_ms: int, *, out: bool = True) -> None:
+        """长按变倍指定毫秒（默认缩小）。"""
+        sel = self.PTZ_ZOOM_SUB_SEL if out else self.PTZ_ZOOM_ADD_SEL
+        with self.action_mark("ptz.hold_zoom"):
+            self.press_and_hold(sel, duration_ms=duration_ms)
+
+    def focus(self, amount: int = 1) -> None:
+        """云台聚焦（正=近焦，负=远焦）。"""
+        sel = self.PTZ_FOCUS_ADD_SEL if amount > 0 else self.PTZ_FOCUS_SUB_SEL
+        with self.action_mark(f"ptz.focus:{amount:+d}"):
+            self.click(self.FOCUS_LABEL_SEL)
+            self.click(sel, click_count=abs(amount))
+
+    def iris(self, amount: int = 1) -> None:
+        """云台光圈（正=增大，负=减小）。"""
+        sel = self.PTZ_IRIS_ADD_SEL if amount > 0 else self.PTZ_IRIS_SUB_SEL
+        with self.action_mark(f"ptz.iris:{amount:+d}"):
+            self.page.get_by_text(self.IRIS_TAB, exact=True).click()
+            self.click(sel, click_count=abs(amount))
+
+    def preset_set(self, index: str) -> None:
+        """设置预置点。"""
+        with self.action_mark(f"ptz.preset_set:{index}"):
+            self.page.get_by_role("link", name=self.PRESET_LABEL).click()
+            self.click(self.PREPOINT_SEL)
+            self.fill(self.PREPOINT_SEL, index)
+            self.page.get_by_title(self.PRESET_SET_TITLE).click()
+
+    def preset_call(self, index: str) -> None:
+        """调用预置点。"""
+        with self.action_mark(f"ptz.preset_call:{index}"):
+            self.page.get_by_role("link", name=self.PRESET_LABEL).click()
+            self.click(self.PREPOINT_SEL)
+            self.fill(self.PREPOINT_SEL, index)
+            self.page.get_by_title(self.PRESET_CALL_TITLE).click()
