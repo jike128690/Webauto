@@ -7,3 +7,5 @@ outputs/
 score_code/
 reports/*
 !reports/.gitkeep
+evidence/
+snapshot_*.jpg
