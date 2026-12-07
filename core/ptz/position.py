@@ -1,39 +1,25 @@
 # -*- coding: utf-8 -*-
-"""云台位置模型：前后差值与综合偏移量计算（纯逻辑，不碰协议）。"""
+"""云台位置数据模型：一次接口采样（原生读数）。
 
-import math
+不做任何跨轴/跨采样计算：线性相减在环绕坐标（pan 360°、tilt 330°）下会产生
++340° 这类假位移，差值一律走 kinematics.PtzKinematics.delta_deg()。
+"""
+
 from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
 class PtzPosition:
-    """一次云台位置采样。
+    """一次云台位置采样（接口原生读数，物理含义见 PtzKinematics）。
 
-    pan/tilt 单位为度，zoom 为变倍倍率；timestamp_ms 为采样时间戳
-    （毫秒，与浏览器动作打标/采帧时间戳使用同一时钟）。
+    原生单位换算：1° = 100 原生单位（0.01°/单位）；
+      pan  水平，0~36000 对应 0~360°（环绕）；
+      tilt 俯仰，0~33000 对应 330° 周期（环绕），上仰区间 0~9000 对应 0~90°；
+      zoom 变倍倍率。
+    timestamp_ms 为采样时间戳（毫秒，与浏览器动作打标/采帧时间戳同一时钟）。
     """
 
     pan: float
     tilt: float
     zoom: float
     timestamp_ms: float | None = None
-
-    def diff(self, other: "PtzPosition") -> "PtzDiff":
-        """计算 other - self 的三轴差值。"""
-        return PtzDiff(pan=other.pan - self.pan,
-                       tilt=other.tilt - self.tilt,
-                       zoom=other.zoom - self.zoom)
-
-
-@dataclass(frozen=True)
-class PtzDiff:
-    """云台位置差值：水平/俯仰单位为度，变倍为倍率差。"""
-
-    pan: float
-    tilt: float
-    zoom: float
-
-    @property
-    def magnitude_deg(self) -> float:
-        """水平+俯仰的综合偏移量（度，欧氏距离）；变倍不参与。"""
-        return math.hypot(self.pan, self.tilt)

@@ -42,9 +42,10 @@ class BasePage(PageActions):
         except PlaywrightTimeoutError:
             self.page.wait_for_timeout(type(self).WAIT_FALLBACK_MS)
 
-    def save_html(self, filename: str | None = None) -> Path:
-        """保存当前页面 HTML 到存档目录。"""
-        save_dir = type(self).SAVE_DIR
+    def save_html(self, filename: str | None = None,
+                  save_dir: Path | None = None) -> Path:
+        """保存当前页面 HTML 到存档目录（可另存到指定目录）。"""
+        save_dir = save_dir or type(self).SAVE_DIR
         save_dir.mkdir(parents=True, exist_ok=True)
         fname = filename or (self.name + ".html")
         if not fname.endswith(".html"):
@@ -54,9 +55,10 @@ class BasePage(PageActions):
         return path
 
     def screenshot(self, filename: str | None = None,
-                   full_page: bool = True) -> Path:
-        """截图保存到存档目录。"""
-        save_dir = type(self).SAVE_DIR
+                   full_page: bool = True,
+                   save_dir: Path | None = None) -> Path:
+        """截图保存到存档目录（可另存到指定目录）。"""
+        save_dir = save_dir or type(self).SAVE_DIR
         save_dir.mkdir(parents=True, exist_ok=True)
         fname = filename or (self.name + ".png")
         if not fname.endswith(".png"):
