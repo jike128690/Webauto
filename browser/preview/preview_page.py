@@ -22,6 +22,7 @@ class PreviewPage(BasePage):
 
     OPEN_LEFT_SEL = "#open_left"
     CLOSE_LEFT_SEL = "#close_left"
+    MEDIA_PLAYER = "#rtc_media_player"
 
     def __init__(self, page: Page, url: str | None = None,
                  name: str | None = None):

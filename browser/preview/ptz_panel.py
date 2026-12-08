@@ -75,9 +75,10 @@ class PTZPanel(BaseComponent):
             self.click(sel, click_count=abs(amount))
 
     def hold_zoom(self, duration_ms: int, *, out: bool = True) -> None:
-        """长按变倍指定毫秒（默认缩小）。"""
+        """长按变倍指定毫秒（默认缩小；按住前确保“变倍”页签已选中）。"""
         sel = self.PTZ_ZOOM_SUB_SEL if out else self.PTZ_ZOOM_ADD_SEL
         with self.action_mark("ptz.hold_zoom"):
+            self.page.get_by_text(self.ZOOM_TAB, exact=True).click()
             self.press_and_hold(sel, duration_ms=duration_ms)
 
     def focus(self, amount: int = 1) -> None:

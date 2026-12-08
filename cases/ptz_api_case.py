@@ -1,21 +1,26 @@
 # -*- coding: utf-8 -*-
-"""云台接口判定用例：登录 -> 进预览 -> UI 触发转动 -> 接口断言。
+"""云台接口判定用例：登录 -> 进预览 -> UI 触发转动/变倍 -> 接口断言。
 
 链路（对应 web.md 分层）：
-  browser    PreviewPage.ptz.move_and_hold()   UI 长按方向键触发转动（组件自动打标）
+  browser    PreviewPage.ptz.move_and_hold() / hold_zoom()  UI 触发转动/变倍（自动打标）
   client     PtzClient.get_position()           接口查询云台位置（XCoord/YCoord/CZoom 纯文本）
-  core       PtzKinematics 原生读数<->角度换算（0.01°/单位；pan 360°、tilt 330° 环绕）
-             check_motion 带符号位移判定（方向 + 幅度）
+  core       PtzKinematics 原生读数<->角度/倍数换算（0.01°/单位；pan/tilt 各为 360° 圆，
+             tilt 0°=水平、上仰为正、下俯为圆周角如 33000=下俯 30°；
+             CZoom 0~16384 与 1~25x 为线性关系，倍数仅供展示）
+             check_motion 带符号角度位移判定（方向 + 幅度）
+             check_zoom   变倍判定（按 Z 原生增量：增大=放大、减小=缩小，幅度阈值同为 Z 增量）
   assertions assert_ptz_moved / assert_ptz_stopped  组合指标与 config 阈值
 
-判定升级：不再只比偏移量，而是校验**方向**是否正确（方向键接反、云台自动翻转
-这类问题只看幅度是发现不了的）。
+判定升级：角度不再只比偏移量，而是校验**方向**是否正确（方向键接反、云台自动翻转
+这类问题只看幅度是发现不了的）；变倍同样校验**Z 增量方向与幅度**，并区分“已到
+1x/25x 端点”的环境限制。
 
-上仰上限守卫：俯仰为 330° 环绕、上仰上限固定在 90°（原生 9000）。若 up 测试
-起始位置已逼近上限（距上限不足最小行程），先自动下俯让出行程再测，避免把
-“顶到上限”误判为故障；断言层也会对这种受限情况给出明确诊断。
+限位守卫：俯仰为 360° 垂直圆（0°=水平、上仰为正），上仰上限 +90°（原生 9000）、
+下俯下限 −30°（原生 33000）。若 up/down 测试起始位置已逼近限位（距限位不足最小行程），
+先自动反向让出行程再测，避免把“顶到限位”误判为故障；断言层也会给出明确诊断。
+变倍端点守卫：起始已到最大/最小倍数时，先反向变倍让出行程再测（同理）。
 
-断言失败时留存现场（页面截图 + 原始读数/角度/打标 JSON -> reports/ptz_api_case/）。
+断言失败时留存现场（页面截图 + 原始读数/角度/倍数/打标 JSON -> reports/ptz_api_case/）。
 
 前置确认：site.url（Web UI）与 device_api.base_url（接口）需指向同一台球机，
 否则“UI 转的是这台、接口查的是那台”，断言必然失败。
@@ -42,26 +47,32 @@ from core.vision.evidence import EvidenceStore
 
 MOVE_DURATION_MS = 3000                       # 每个方向 UI 长按时长（毫秒）
 MOVE_SPEED = 8                                # 标定速度：阈值按此速度标定，改动需同步 thresholds.ptz
-PREPARE_MAX_ATTEMPTS = 3                      # 上仰上限守卫：最多下俯让行程次数
+PREPARE_MAX_ATTEMPTS = 3                      # 上仰上限/变倍端点守卫：最多让行程次数
 DIRECTIONS = ("left", "right", "up", "down")  # 依次验证的方向
+ZOOM_HOLD_MS = 2000                           # 每个变倍方向 UI 长按时长（毫秒）
+ZOOM_DIRECTIONS = ("zoom_out", "zoom_in")     # 依次验证的变倍方向（先缩小再放大）
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 EVIDENCE_DIR = PROJECT_ROOT / "reports" / "ptz_api_case"
 
 
 def _kinematics() -> PtzKinematics:
-    """按 config 的 ptz_kinematics 段构建换算关系。"""
+    """按 config 的 ptz_kinematics 段构建换算关系（角度 + 变倍）。"""
     k = cfg.ptz_kinematics
     return PtzKinematics(raw_per_deg=k.raw_per_deg,
                          pan_wrap_deg=k.pan_wrap_deg,
                          tilt_wrap_deg=k.tilt_wrap_deg,
-                         tilt_up_limit_deg=k.tilt_up_limit_deg)
+                         tilt_up_limit_deg=k.tilt_up_limit_deg,
+                         tilt_down_limit_deg=k.tilt_down_limit_deg,
+                         zoom_raw_max=k.zoom_raw_max,
+                         zoom_factor_min=k.zoom_factor_min,
+                         zoom_factor_max=k.zoom_factor_max)
 
 
 def _ensure_up_room(ptz_api: PtzClient, preview: PreviewPage,
                     k: PtzKinematics, pos: PtzPosition) -> PtzPosition:
     """上仰上限守卫：up 起始距上限不足最小行程时，先下俯让出行程（非故障）。
 
-    俯仰为 330° 环绕、上仰上限固定在上仰 90°（原生 9000）。
+    俯仰为 360° 垂直圆（0°=水平、上仰为正），上仰上限 +90°（原生 9000）。
     起始就在上限/逼近上限时，按 up 不可能产生预期行程；
     先执行一次下俯预留行程，再测 up 才有意义。
     """
@@ -87,6 +98,106 @@ def _ensure_up_room(ptz_api: PtzClient, preview: PreviewPage,
     return pos
 
 
+def _ensure_down_room(ptz_api: PtzClient, preview: PreviewPage,
+                      k: PtzKinematics, pos: PtzPosition) -> PtzPosition:
+    """下俯下限守卫：down 起始距下限不足最小行程时，先上仰让出行程（非故障）。
+
+    俯仰为 360° 垂直圆（0°=水平、上仰为正），下俯下限 −30°（原生 33000）。
+    起始就在下限/逼近下限时，按 down 不可能产生预期行程；
+    先执行一次上仰预留行程，再测 down 才有意义。
+    （当前用例序列 down 紧跟 up、起始即上仰上限，距下限 120°，守卫通常不触发；
+    保留以兼容单独执行 down 或调整顺序的情况。）
+    """
+    min_delta = cfg.thresholds.ptz.min_delta_deg
+    for attempt in range(PREPARE_MAX_ATTEMPTS):
+        room = k.down_limit_distance_deg(pos)
+        if room >= min_delta:
+            if attempt:
+                logger.info(f"已为 down 预留行程：距下俯下限 {room:.2f}°")
+            return pos
+        logger.warning(f"起始位置距下俯下限仅 {room:.2f}°"
+                       f"(< {min_delta:.1f}°)，云台顶到下限无法下俯；"
+                       "先执行一次上仰预留行程（非故障）")
+        preview.ptz.move_and_hold("up", duration_ms=MOVE_DURATION_MS)
+        assert_ptz_stopped(ptz_api.get_position)
+        pos = ptz_api.get_position()
+        logger.info(f"预留后位置: {k.describe(pos)}, "
+                    f"距下俯下限 {k.down_limit_distance_deg(pos):.2f}°")
+    room = k.down_limit_distance_deg(pos)
+    if room < min_delta:
+        logger.warning(f"{PREPARE_MAX_ATTEMPTS} 次上仰后距下俯下限仍仅 "
+                       f"{room:.2f}°，down 判定可能受下限限制")
+    return pos
+
+
+def _ensure_zoom_room(ptz_api: PtzClient, preview: PreviewPage,
+                      k: PtzKinematics, pos: PtzPosition,
+                      direction: str) -> PtzPosition:
+    """变倍端点守卫：距最大/最小倍数不足最小 Z 增量时，先反向变倍让出行程。
+
+    变倍原生读数 0~16384 对应 1~25x；起始已在 1x/25x 端点时，
+    继续朝端点方向长按不会产生 Z 增量，先反向让出行程再测才有意义。
+    """
+    t = cfg.thresholds.ptz
+    sign = int(t.directions[direction].sign)
+    reverse = "zoom_in" if sign < 0 else "zoom_out"
+    for attempt in range(PREPARE_MAX_ATTEMPTS):
+        room = k.zoom_headroom_raw(pos, sign)
+        if room >= t.zoom_min_delta_raw:
+            if attempt:
+                logger.info(f"已为 {direction} 预留行程：距端点 {room:.0f}"
+                            f"（Z 增量）")
+            return pos
+        logger.warning(f"[{direction}] 起始 {k.zoom_factor(pos.zoom):.2f}x "
+                       f"距端点仅剩 Z 增量 {room:.0f}"
+                       f"(< {t.zoom_min_delta_raw:.0f})，"
+                       f"先执行一次 {reverse} 让出行程（非故障）")
+        preview.ptz.hold_zoom(ZOOM_HOLD_MS, out=(reverse == "zoom_out"))
+        assert_ptz_stopped(ptz_api.get_position)
+        pos = ptz_api.get_position()
+        logger.info(f"预留后位置: {k.describe(pos)}")
+    room = k.zoom_headroom_raw(pos, sign)
+    if room < t.zoom_min_delta_raw:
+        logger.warning(f"{PREPARE_MAX_ATTEMPTS} 次反向变倍后距端点仍仅剩 "
+                       f"Z 增量 {room:.0f}，{direction} 判定可能受端点限制")
+    return pos
+
+
+def zoom_and_assert(ptz_api: PtzClient, preview: PreviewPage,
+                    direction: str) -> None:
+    """单个变倍方向完整链路：等停 -> 记 before -> UI 长按变倍 -> 等停 -> 倍数断言。"""
+    k = _kinematics()
+
+    # 1. 前置：确保云台静止（角度与变倍轴均收敛）
+    assert_ptz_stopped(ptz_api.get_position)
+    pos = ptz_api.get_position()
+
+    # 变倍端点守卫：起始已在 1x/25x 端点时，先反向让出行程（环境限制，非故障）
+    pos = _ensure_zoom_room(ptz_api, preview, k, pos, direction)
+
+    before = pos
+    logger.info(f"[{direction}] before: {k.describe(before)}")
+
+    # 2. UI 长按变倍（按住“放大/缩小”按钮持续变倍）
+    preview.ptz.hold_zoom(ZOOM_HOLD_MS, out=(direction == "zoom_out"))
+    logger.debug(f"[{direction}] 动作打标: {preview.ptz.last_action}")
+    logger.info(f"[{direction}] UI 长按变倍 {ZOOM_HOLD_MS / 1000:.1f} 秒完成，"
+                "等待停止...")
+
+    # 3. 等待云台停止（变倍轴参与收敛判定）后记录 after
+    assert_ptz_stopped(ptz_api.get_position)
+    after = ptz_api.get_position()
+    logger.info(f"[{direction}] after:  {k.describe(after)}")
+
+    # 4. 接口断言：Z 增量方向正确 + 幅度达标（阈值/方向期望取自 config）
+    try:
+        assert_ptz_moved(before, after, direction)
+        logger.success(f"[{direction}] 接口判定通过")
+    except AssertionError as e:
+        _save_evidence(preview, direction, before, after, str(e), k)
+        raise
+
+
 def move_and_assert(ptz_api: PtzClient, preview: PreviewPage,
                     direction: str) -> None:
     """单个方向完整链路：等停 -> 记 before -> UI 转动 -> 等停 -> 记 after -> 方向断言。
@@ -101,9 +212,11 @@ def move_and_assert(ptz_api: PtzClient, preview: PreviewPage,
     assert_ptz_stopped(ptz_api.get_position)
     pos = ptz_api.get_position()
 
-    # 上仰上限守卫：up 起始若逼近上限，先下俯让出行程（环境限制，非故障）
+    # 限位守卫：up/down 起始若逼近上仰上限/下俯下限，先反向让出行程（环境限制，非故障）
     if direction == "up":
         pos = _ensure_up_room(ptz_api, preview, k, pos)
+    if direction == "down":
+        pos = _ensure_down_room(ptz_api, preview, k, pos)
 
     before = pos
     logger.info(f"[{direction}] before: {k.describe(before)}")
@@ -141,6 +254,12 @@ def _save_evidence(preview: PreviewPage, direction: str,
         "delta_deg": {
             "pan": k.delta_deg(before, after, "pan"),
             "tilt": k.delta_deg(before, after, "tilt"),
+        },
+        "zoom": {
+            "before_factor": k.zoom_factor(before.zoom),
+            "after_factor": k.zoom_factor(after.zoom),
+            "delta_raw": k.zoom_delta_raw(before, after),
+            "delta_factor": k.zoom_delta_factor(before, after),
         },
         "action_log": preview.ptz.action_log,
     })
@@ -181,9 +300,11 @@ def main() -> None:
 
         failed: list[str] = []
         transport_err: TransportError | None = None
-        for direction in DIRECTIONS:
+        runners = [(d, move_and_assert) for d in DIRECTIONS]
+        runners += [(d, zoom_and_assert) for d in ZOOM_DIRECTIONS]
+        for direction, runner in runners:
             try:
-                move_and_assert(ptz_api, preview, direction)
+                runner(ptz_api, preview, direction)
             except AssertionError as e:
                 failed.append(direction)
                 logger.error(f"[{direction}] 用例失败: {e}")
@@ -198,7 +319,7 @@ def main() -> None:
         raise SystemExit(f"设备接口异常: {transport_err}")
     if failed:
         raise SystemExit(f"失败方向: {failed}")
-    logger.success("全部方向接口判定通过")
+    logger.success("全部方向/变倍接口判定通过")
 
 
 if __name__ == "__main__":

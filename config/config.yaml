@@ -31,30 +31,40 @@ device_api:
     user: "admin"
     pwd: "admin"
 
-# 云台坐标换算（设备规格）：原生读数 <-> 物理角度，判定层据此做环绕感知换算
+# 云台坐标换算（设备规格）：角度与变倍原生读数 <-> 物理量，判定层据此换算
 ptz_kinematics:
   raw_per_deg: 100          # 1° = 100 原生单位（0.01°/单位）
   pan_wrap_deg: 360         # 水平一周 360° <-> 原生 0~36000
-  tilt_wrap_deg: 330        # 俯仰循环周期 330° <-> 原生 0~33000（环绕）
-  tilt_up_limit_deg: 90     # 上仰区间 0~90° <-> 原生 0~9000（9000 为上仰上限）
+  tilt_wrap_deg: 360        # 俯仰垂直整圆 360° <-> 原生 0~36000（0°=水平，上仰为正）
+  tilt_up_limit_deg: 90     # 上仰上限 +90° <-> 原生 9000
+  tilt_down_limit_deg: 30   # 下俯下限 −30°（圆周角 330°）<-> 原生 33000
+  zoom_raw_max: 16384       # 变倍原生读数上限（0~16384 <-> 实际倍数 1~25）
+  zoom_factor_min: 1.0      # 原生 0 对应 1x
+  zoom_factor_max: 25.0     # 原生 16384 对应 25x
 
-# 阈值（assertions/）：角度单位（°），按 速度8 × 长按3秒 实测标定
+# 阈值（assertions/）：角度单位（°）/ 变倍单位（Z 原生增量）
+# 角度按 速度8 × 长按3秒 实测标定；变倍阈值按长按实测再校准
 # 实测（2026-12-07）：left +48.43° / right -48.30° / up +88.03°(停在上限9000)
-#                    down 9000->34911，330°环绕最短路径折算 -70.89°（方向正确）
+#                    down 9000->34911(−10.89°)，360°圆最短路径折算 −100.89°（方向正确）
 thresholds:
   ptz:
     min_delta_deg: 10.0         # 期望方向上的最小角度位移（实测最小 48.43° 的 ~20%）
                                 # 上仰上限守卫也以此为“需预留行程”的判定线
+    zoom_min_delta_raw: 341   # 期望方向上的最小 Z 增量（原生读数；线性约 0.5x）
+                              # 变倍判定以 Z 增量为主，实际倍数仅按线性关系折算展示
     stop_eps_deg: 0.1           # 相邻采样角位移收敛阈值（静止读数稳定，已验证）
+    zoom_stop_eps_raw: 7         # 相邻采样 Z 增量收敛阈值（原生读数，变倍轴参与判停）
     stop_count: 3               # 连续收敛采样次数
     poll_interval_ms: 500       # 停止判定轮询间隔
     poll_timeout_ms: 15000      # 停止判定轮询超时
-    # 方向键 -> (轴, 期望符号)：符号按设备实测标定（+1 角度增大 / -1 减小）
+    # 方向键 -> (轴, 期望符号)：符号按设备实测标定（+1 增大/放大，-1 减小/缩小）
     directions:
-      left:  {axis: pan,  sign: 1}
-      right: {axis: pan,  sign: -1}
-      up:    {axis: tilt, sign: 1}
-      down:  {axis: tilt, sign: -1}
+      left:     {axis: pan,  sign: 1}
+      right:    {axis: pan,  sign: -1}
+      up:       {axis: tilt, sign: 1}
+      down:     {axis: tilt, sign: -1}
+      zoom_in:  {axis: zoom, sign: 1}   # 放大：Z 增大（0->16384）
+      zoom_out: {axis: zoom, sign: -1}  # 缩小：Z 减小（16384->0）
   vision:
     brightness_delta_min: 5.0   # 光圈调节前后稳态亮度差下限（中位 ΔL）
     freeze_max_mean_diff: 1.0   # 稳态窗平均相邻帧差低于此值判定画面冻结
