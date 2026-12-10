@@ -12,5 +12,14 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "allure-pytest>=2.16.2",
+    "pytest>=9.2.0",
     "qt6-applications>=6.5.0.2.3",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = [
+    "e2e: 需要真机设备与浏览器的端到端用例（设备不可达时勿全量运行）",
 ]

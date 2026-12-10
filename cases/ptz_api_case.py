@@ -244,10 +244,14 @@ def move_and_assert(ptz_api: PtzClient, preview: PreviewPage,
 def _save_evidence(preview: PreviewPage, direction: str,
                    before: PtzPosition, after: PtzPosition,
                    msg: str, k: PtzKinematics) -> None:
-    """断言失败时留存现场：页面截图 + 原始/角度/打标数据 JSON（同目录归档）。"""
+    """断言失败时留存现场：页面截图 + 原始/角度/打标数据 JSON（同目录归档）。
+
+    证据双写：先落盘 reports/ptz_api_case/，再附加到 Allure 报告
+    （tests/e2e 经 pytest + allure-pytest 运行时；脚本直跑时跳过附加）。
+    """
     store = EvidenceStore(EVIDENCE_DIR)
-    preview.screenshot(f"fail_{direction}", save_dir=store.run_dir)
-    store.save_json(f"fail_{direction}", {
+    png_path = preview.screenshot(f"fail_{direction}", save_dir=store.run_dir)
+    json_path = store.save_json(f"fail_{direction}", {
         "reason": msg,
         "before": {"raw": asdict(before), "describe": k.describe(before)},
         "after": {"raw": asdict(after), "describe": k.describe(after)},
@@ -264,6 +268,19 @@ def _save_evidence(preview: PreviewPage, direction: str,
         "action_log": preview.ptz.action_log,
     })
     logger.error(f"[{direction}] 证据已存至 {store.run_dir}")
+    _attach_to_allure(direction, png_path, json_path)
+
+
+def _attach_to_allure(direction: str, png: Path, data: Path) -> None:
+    """把落盘证据附加到 Allure 报告（pytest 运行时；脚本直跑无上下文则跳过）。"""
+    try:
+        import allure
+        allure.attach.file(str(png), name=f"fail_{direction}_screenshot",
+                           attachment_type=allure.attachment_type.PNG)
+        allure.attach.file(str(data), name=f"fail_{direction}_data",
+                           attachment_type=allure.attachment_type.JSON)
+    except Exception as e:  # 无 Allure 生命周期（脚本直跑）时静默跳过，不影响留证
+        logger.debug(f"[{direction}] 跳过 Allure 附加: {e}")
 
 
 def main() -> None:

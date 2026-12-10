@@ -9,3 +9,7 @@ reports/*
 !reports/.gitkeep
 evidence/
 snapshot_*.jpg
+allure-results/
+allure-report/
+allure-result/
+acl-repair/
