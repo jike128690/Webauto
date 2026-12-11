@@ -13,3 +13,8 @@ allure-results/
 allure-report/
 allure-result/
 acl-repair/
+# GNU Global / Notepad++ gtags 索引产物（本机生成，勿入库）
+GTAGS
+GRTAGS
+GPATH
+NppGTags.cfg

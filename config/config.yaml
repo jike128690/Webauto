@@ -55,8 +55,8 @@ thresholds:
     stop_eps_deg: 0.1           # 相邻采样角位移收敛阈值（静止读数稳定，已验证）
     zoom_stop_eps_raw: 7         # 相邻采样 Z 增量收敛阈值（原生读数，变倍轴参与判停）
     stop_count: 3               # 连续收敛采样次数
-    poll_interval_ms: 500       # 停止判定轮询间隔
-    poll_timeout_ms: 15000      # 停止判定轮询超时
+    poll_interval_ms: 500       # PTZ 状态轮询周期（polls 轮询器与停止判定共用）
+    poll_timeout_ms: 15000      # 轮询总超时（polls 轮询器与停止判定共用）
     # 方向键 -> (轴, 期望符号)：符号按设备实测标定（+1 增大/放大，-1 减小/缩小）
     directions:
       left:     {axis: pan,  sign: 1}
