@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """帧源抽象：Frame 数据模型 + FrameSource 采集协议。"""
 
 from abc import ABC, abstractmethod
