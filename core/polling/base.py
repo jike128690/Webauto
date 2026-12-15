@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """轮询器基类：run() 按周期驱动 check()，条件满足返回 True，超时抛 TimeoutError。"""
 
 import asyncio
@@ -21,7 +20,6 @@ class BasePoll(ABC):
     @abstractmethod
     async def check(self) -> bool:
         """检查目标状态是否满足条件。"""
-        pass
 
     async def run(self) -> bool:
         """驱动轮询：条件满足返回 True，超时抛 TimeoutError。"""

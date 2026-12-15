@@ -36,14 +36,22 @@ class MotionCheckResult:
             actual = "无变化"
         expect = "+" if self.expected_sign > 0 else "-"
         state = "达标" if self.ok else "未达标"
-        return (f"云台 {self.axis} 位移{state}: 实测 {self.delta_deg:+.2f}°"
-                f"（{actual}方向），期望 {expect} 方向且幅度 >= "
-                f"{self.min_delta_deg:.1f}°")
+        return (
+            f"云台 {self.axis} 位移{state}: 实测 {self.delta_deg:+.2f}°"
+            f"（{actual}方向），期望 {expect} 方向且幅度 >= "
+            f"{self.min_delta_deg:.1f}°"
+        )
 
 
-def check_motion(before: PtzPosition, after: PtzPosition, *,
-                 axis: str, expected_sign: int, min_delta_deg: float,
-                 kinematics: PtzKinematics | None = None) -> MotionCheckResult:
+def check_motion(
+    before: PtzPosition,
+    after: PtzPosition,
+    *,
+    axis: str,
+    expected_sign: int,
+    min_delta_deg: float,
+    kinematics: PtzKinematics | None = None,
+) -> MotionCheckResult:
     """校验 after-before 的带符号角度位移方向正确且幅度达到阈值。
 
     参数：
@@ -57,10 +65,15 @@ def check_motion(before: PtzPosition, after: PtzPosition, *,
         raise ValueError("变倍位移不是角度量，请用 check_zoom() 判定")
     k = kinematics or PtzKinematics()
     delta = k.delta_deg(before, after, axis)
-    directional = delta * expected_sign       # 投影到期望方向，越大越达标
+    directional = delta * expected_sign  # 投影到期望方向，越大越达标
     ok = directional >= min_delta_deg
-    return MotionCheckResult(ok=ok, axis=axis, expected_sign=expected_sign,
-                             delta_deg=delta, min_delta_deg=min_delta_deg)
+    return MotionCheckResult(
+        ok=ok,
+        axis=axis,
+        expected_sign=expected_sign,
+        delta_deg=delta,
+        min_delta_deg=min_delta_deg,
+    )
 
 
 @dataclass(frozen=True)
@@ -99,15 +112,22 @@ class ZoomCheckResult:
         """一句话判定摘要（Z 增量为主，线性倍数仅作展示），供日志/断言复用。"""
         expect = "放大" if self.expected_sign > 0 else "缩小"
         state = "达标" if self.ok else "未达标"
-        return (f"云台变倍{state}: 原生 Z {self.delta_raw:+.0f}"
-                f"（线性 {self.before_factor:.2f}x -> "
-                f"{self.after_factor:.2f}x，{self.direction}），"
-                f"期望{expect}且 Z 增量 >= {self.min_delta_raw:.0f}")
+        return (
+            f"云台变倍{state}: 原生 Z {self.delta_raw:+.0f}"
+            f"（线性 {self.before_factor:.2f}x -> "
+            f"{self.after_factor:.2f}x，{self.direction}），"
+            f"期望{expect}且 Z 增量 >= {self.min_delta_raw:.0f}"
+        )
 
 
-def check_zoom(before: PtzPosition, after: PtzPosition, *,
-               expected_sign: int, min_delta_raw: float,
-               kinematics: PtzKinematics | None = None) -> ZoomCheckResult:
+def check_zoom(
+    before: PtzPosition,
+    after: PtzPosition,
+    *,
+    expected_sign: int,
+    min_delta_raw: float,
+    kinematics: PtzKinematics | None = None,
+) -> ZoomCheckResult:
     """按 Z 原生增量校验变倍方向与幅度（线性关系仅用于折算展示倍数）。
 
     接口 Z 范围 0~16384，对应实际倍数 1~25；判定直接比较前后 Z：
@@ -123,15 +143,20 @@ def check_zoom(before: PtzPosition, after: PtzPosition, *,
     delta_factor = after_factor - before_factor
     directional_raw = delta_raw * expected_sign
     ok = directional_raw > 0 and directional_raw >= min_delta_raw
-    return ZoomCheckResult(ok=ok, expected_sign=expected_sign,
-                           delta_raw=delta_raw, delta_factor=delta_factor,
-                           before_factor=before_factor,
-                           after_factor=after_factor,
-                           min_delta_raw=min_delta_raw)
+    return ZoomCheckResult(
+        ok=ok,
+        expected_sign=expected_sign,
+        delta_raw=delta_raw,
+        delta_factor=delta_factor,
+        before_factor=before_factor,
+        after_factor=after_factor,
+        min_delta_raw=min_delta_raw,
+    )
 
 
-def is_zoomed_in(before: PtzPosition, after: PtzPosition, *,
-                 eps_raw: float = 0.0) -> bool:
+def is_zoomed_in(
+    before: PtzPosition, after: PtzPosition, *, eps_raw: float = 0.0
+) -> bool:
     """after 相比 before 是否放大（Z 原生增量增加超过 eps_raw）。
 
     纯方向判断，不设倍数阈值：Z 增大即放大、减小即缩小；

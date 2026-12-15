@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """PTZ 采样器：域适配——执行 PtzClient.get_position，产出样本写入 ptz_store。
 
 从 polls/ptz_poll.py::PtzStoppedPoll 演进（采样与判定拆分）：

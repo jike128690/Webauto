@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """采样需求管理：消费方登记“以什么等级采样”，合并后驱动 Poller 单 Loop 切节奏。
 
 简化定位（相对早期“需求聚合引擎”的设想）：
@@ -47,8 +46,7 @@ class SamplingRequestManager:
         with self._lock:
             return self._effective_locked()
 
-    def register(self, level: SamplingLevel, *,
-                 purpose: str = "") -> SamplingRequest:
+    def register(self, level: SamplingLevel, *, purpose: str = "") -> SamplingRequest:
         """登记一个等级需求；生效等级变化时驱动 Poller 切换。"""
         with self._lock:
             self._next_id += 1
@@ -81,8 +79,7 @@ class SamplingRequestManager:
         """当前生效等级（调用方需持锁）。"""
         return fastest_level(*self._active.values()) or SamplingLevel.IDLE
 
-    def _apply_if_changed(self, before: SamplingLevel,
-                          after: SamplingLevel) -> None:
+    def _apply_if_changed(self, before: SamplingLevel, after: SamplingLevel) -> None:
         """生效等级变化才通知 Poller（等级不变时不打扰循环）。"""
         if before != after:
             self._poller.apply_level(after)

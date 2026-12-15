@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """通用采样循环（单 Loop）：常驻唯一循环，按当前等级节奏采样并写入存储。
 
 设计要点（与同包 base.py::BasePoll 的区别）：
@@ -41,8 +40,13 @@ class SampleStore(Protocol):
 class Poller:
     """常驻单循环采样器：apply_level 换节奏（带唤醒），stop 终止。"""
 
-    def __init__(self, query: Callable[[], Any], store: SampleStore, *,
-                 level: SamplingLevel = SamplingLevel.IDLE):
+    def __init__(
+        self,
+        query: Callable[[], Any],
+        store: SampleStore,
+        *,
+        level: SamplingLevel = SamplingLevel.IDLE,
+    ):
         """query=同步采样函数（经 asyncio.to_thread 执行，如 get_position）；
         store=实现 SampleStore 协议的存储；level=初始等级（默认 IDLE 心跳）。"""
         self.query = query
@@ -111,8 +115,7 @@ class Poller:
         """
         while not self._stop.is_set():
             await self._sample_once()
-            interval_ms = next_interval_ms(self._level,
-                                            healthy=not self._stale)
+            interval_ms = next_interval_ms(self._level, healthy=not self._stale)
             await self._sleep(interval_ms)
 
     # ---- 内部 ----
@@ -132,8 +135,7 @@ class Poller:
         if self._stop.is_set():  # 停止信号在采样期间到达，无需再睡
             return
         try:
-            await asyncio.wait_for(self._wake.wait(),
-                                   timeout=interval_ms / 1000)
+            await asyncio.wait_for(self._wake.wait(), timeout=interval_ms / 1000)
         except TimeoutError:
             pass
 

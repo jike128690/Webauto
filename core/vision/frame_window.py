@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """按时间戳切分时间窗口、帧采样与对齐。
 
 围绕动作起止时间戳（t_start/t_end，来自 browser 层 action_mark）生成
@@ -38,8 +37,13 @@ class FrameSample:
     tag: str = ""
 
 
-def build_windows(action_start_ms: float, action_end_ms: float, *,
-                  baseline_ms: float, steady_ms: float) -> list[TimeWindow]:
+def build_windows(
+    action_start_ms: float,
+    action_end_ms: float,
+    *,
+    baseline_ms: float,
+    steady_ms: float,
+) -> list[TimeWindow]:
     """由动作起止时间戳生成 baseline/transition/steady 三段窗口。"""
     return [
         TimeWindow("baseline", action_start_ms - baseline_ms, action_start_ms),
@@ -48,9 +52,9 @@ def build_windows(action_start_ms: float, action_end_ms: float, *,
     ]
 
 
-def split_frames(frames: Iterable[FrameSample],
-                 windows: Sequence[TimeWindow]
-                 ) -> Mapping[str, list[FrameSample]]:
+def split_frames(
+    frames: Iterable[FrameSample], windows: Sequence[TimeWindow]
+) -> Mapping[str, list[FrameSample]]:
     """把连续帧按时间戳对齐到各窗口（每帧只归入首个命中的窗口）。"""
     grouped: dict[str, list[FrameSample]] = {w.kind: [] for w in windows}
     for frame in frames:

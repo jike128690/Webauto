@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """证据留存：关键帧、ROI 标注图、指标曲线与结构化数据归档。"""
 
 import json
@@ -37,8 +36,9 @@ class EvidenceStore:
         cv2.imwrite(str(path), frame.image)
         return path
 
-    def save_roi_annotated(self, image: np.ndarray, roi: Roi,
-                           name: str = "roi_annotated") -> Path:
+    def save_roi_annotated(
+        self, image: np.ndarray, roi: Roi, name: str = "roi_annotated"
+    ) -> Path:
         """保存带 ROI 框标注的图像证据。"""
         h, w = image.shape[:2]
         px, py, pw, ph = roi.to_pixels(w, h)
@@ -48,17 +48,22 @@ class EvidenceStore:
         cv2.imwrite(str(path), annotated)
         return path
 
-    def save_metric_curve(self, name: str, series: dict[str, list[float]],
-                          *, xlabel: str = "sample",
-                          ylabel: str = "value") -> Path:
+    def save_metric_curve(
+        self,
+        name: str,
+        series: dict[str, list[float]],
+        *,
+        xlabel: str = "sample",
+        ylabel: str = "value",
+    ) -> Path:
         """保存指标变化曲线（需 matplotlib，未安装时给出明确提示）。"""
         try:
             import matplotlib
+
             matplotlib.use("Agg")
             import matplotlib.pyplot as plt
         except ImportError as e:
-            raise RuntimeError(
-                "绘制指标曲线需要 matplotlib: uv add matplotlib") from e
+            raise RuntimeError("绘制指标曲线需要 matplotlib: uv add matplotlib") from e
         fig, ax = plt.subplots(figsize=(8, 4))
         for label, values in series.items():
             ax.plot(values, label=label)
@@ -74,6 +79,7 @@ class EvidenceStore:
     def save_json(self, name: str, data) -> Path:
         """保存结构化指标/时间窗数据，便于事后分析。"""
         path = self._path(name, ".json")
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=2),
-                        encoding="utf-8")
+        path.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
         return path

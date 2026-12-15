@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """云台坐标换算与运动学：接口原生读数 <-> 物理量，环绕(wrap)感知的带符号位移。
 
 物理坐标系（设备规格）：
@@ -30,14 +29,14 @@ ZOOM = "zoom"
 class PtzKinematics:
     """原生读数与物理量（角度/倍数）的换算关系（默认值即设备规格，可由 config 覆盖）。"""
 
-    raw_per_deg: float = 100.0        # 1° = 100 原生单位
-    pan_wrap_deg: float = 360.0       # 水平一周 360°
-    tilt_wrap_deg: float = 360.0      # 俯仰垂直整圆 360°（0°=水平，上仰为正）
-    tilt_up_limit_deg: float = 90.0   # 上仰上限 90°（原生 9000）
+    raw_per_deg: float = 100.0  # 1° = 100 原生单位
+    pan_wrap_deg: float = 360.0  # 水平一周 360°
+    tilt_wrap_deg: float = 360.0  # 俯仰垂直整圆 360°（0°=水平，上仰为正）
+    tilt_up_limit_deg: float = 90.0  # 上仰上限 90°（原生 9000）
     tilt_down_limit_deg: float = 30.0  # 下俯下限（水平以下 30°，原生 33000）
-    zoom_raw_max: float = 16384.0     # 变倍原生读数上限（0 为最小倍数）
-    zoom_factor_min: float = 1.0      # 原生 0 对应的实际倍数
-    zoom_factor_max: float = 25.0     # 原生 16384 对应的实际倍数
+    zoom_raw_max: float = 16384.0  # 变倍原生读数上限（0 为最小倍数）
+    zoom_factor_min: float = 1.0  # 原生 0 对应的实际倍数
+    zoom_factor_max: float = 25.0  # 原生 16384 对应的实际倍数
 
     @property
     def pan_wrap_raw(self) -> float:
@@ -111,8 +110,7 @@ class PtzKinematics:
         half = wrap_raw / 2
         return (delta_raw + half) % wrap_raw - half
 
-    def delta_raw(self, before: PtzPosition, after: PtzPosition,
-                  axis: str) -> float:
+    def delta_raw(self, before: PtzPosition, after: PtzPosition, axis: str) -> float:
         """某轴在 after-before 的带符号原始位移（环绕最短路径，原生单位）。"""
         return {
             PAN: self._signed_wrap(after.pan - before.pan, self.pan_wrap_raw),
@@ -120,8 +118,7 @@ class PtzKinematics:
             ZOOM: after.zoom - before.zoom,  # 变倍是原生读数差，不环绕
         }[axis]
 
-    def delta_deg(self, before: PtzPosition, after: PtzPosition,
-                  axis: str) -> float:
+    def delta_deg(self, before: PtzPosition, after: PtzPosition, axis: str) -> float:
         """某轴在 after-before 的带符号角度位移（越界时自动按最短路径环绕）。
 
         仅适用于 pan/tilt；变倍不是角度量，请用 zoom_delta_factor()。
@@ -134,8 +131,7 @@ class PtzKinematics:
         """变倍原生读数差（after-before；正=放大，负=缩小，不环绕）。"""
         return after.zoom - before.zoom
 
-    def zoom_delta_factor(self, before: PtzPosition,
-                          after: PtzPosition) -> float:
+    def zoom_delta_factor(self, before: PtzPosition, after: PtzPosition) -> float:
         """变倍实际倍数差（after-before；正=放大，负=缩小）。"""
         return self.zoom_factor(after.zoom) - self.zoom_factor(before.zoom)
 
@@ -155,14 +151,14 @@ class PtzKinematics:
         0 表示已顶到最大/最小倍数；供需要以“倍数”展示的诊断场景使用。
         """
         endpoint = self.zoom_factor_max if direction > 0 else self.zoom_factor_min
-        distance = (endpoint - self.zoom_factor(pos.zoom))
+        distance = endpoint - self.zoom_factor(pos.zoom)
         return max(distance * (1 if direction > 0 else -1), 0.0)
 
-    def displacement_deg(self, before: PtzPosition,
-                        after: PtzPosition) -> float:
+    def displacement_deg(self, before: PtzPosition, after: PtzPosition) -> float:
         """水平+俯仰综合角位移（欧氏范数，用于判停/粗判定；变倍不参与）。"""
-        return math.hypot(self.delta_deg(before, after, PAN),
-                          self.delta_deg(before, after, TILT))
+        return math.hypot(
+            self.delta_deg(before, after, PAN), self.delta_deg(before, after, TILT)
+        )
 
     def up_limit_distance_deg(self, pos: PtzPosition) -> float:
         """从当前位置沿上仰方向到上仰上限的正向距离（°，0 表示已在上限）。
@@ -172,8 +168,9 @@ class PtzKinematics:
         典型值：9000 -> 0°（已在上限）、197 -> 88.03°、
         34911（−10.89°）-> 100.89°、33000（下俯下限）-> 120°。
         """
-        delta_raw = (self.tilt_up_limit_raw
-                     - (pos.tilt % self.tilt_wrap_raw)) % self.tilt_wrap_raw
+        delta_raw = (
+            self.tilt_up_limit_raw - (pos.tilt % self.tilt_wrap_raw)
+        ) % self.tilt_wrap_raw
         return delta_raw / self.raw_per_deg
 
     def down_limit_distance_deg(self, pos: PtzPosition) -> float:
@@ -184,12 +181,15 @@ class PtzKinematics:
         典型值：33000 -> 0°（已在下限）、197 -> 31.97°、
         34911（−10.89°）-> 19.11°、9000（上仰上限）-> 120°。
         """
-        delta_raw = ((pos.tilt % self.tilt_wrap_raw)
-                     - self.tilt_down_limit_raw) % self.tilt_wrap_raw
+        delta_raw = (
+            (pos.tilt % self.tilt_wrap_raw) - self.tilt_down_limit_raw
+        ) % self.tilt_wrap_raw
         return delta_raw / self.raw_per_deg
 
     def describe(self, pos: PtzPosition) -> str:
         """位置的可读描述：角度 + 原始读数 + 变倍实际倍数（日志/证据复用）。"""
-        return (f"pan={self.pan_deg(pos):.2f}°({pos.pan:.0f}) "
-                f"tilt={self.tilt_signed_deg(pos):+.2f}°({pos.tilt:.0f}) "
-                f"zoom={pos.zoom:.0f}({self.zoom_factor(pos.zoom):.2f}x)")
+        return (
+            f"pan={self.pan_deg(pos):.2f}°({pos.pan:.0f}) "
+            f"tilt={self.tilt_signed_deg(pos):+.2f}°({pos.tilt:.0f}) "
+            f"zoom={pos.zoom:.0f}({self.zoom_factor(pos.zoom):.2f}x)"
+        )
