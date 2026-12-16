@@ -47,7 +47,9 @@ class SamplingRequestManager:
             return self._effective_locked()
 
     def register(self, level: SamplingLevel, *, purpose: str = "") -> SamplingRequest:
-        """登记一个等级需求；生效等级变化时驱动 Poller 切换。"""
+        """登记一个等级需求；生效等级变化时驱动 Poller 切换。
+        purpose:描述
+        """
         with self._lock:
             self._next_id += 1
             request = SamplingRequest(self._next_id, level, purpose)

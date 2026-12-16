@@ -38,9 +38,5 @@ ERROR_BACKOFF_MS = 2000
 
 
 def next_interval_ms(level: SamplingLevel, *, healthy: bool) -> int:
-    """下一拍采样周期（毫秒）：正常=等级周期；采样失败后退避。
-
-    fixed-delay 语义下由 Poller 在每次采样后调用；退避期间等级本身不变
-    （需求仍在），采样恢复成功后自动回到等级节奏。
-    """
+    """下一拍采样周期（毫秒）：正常=等级周期；采样失败后退避。"""
     return level.interval_ms if healthy else ERROR_BACKOFF_MS
