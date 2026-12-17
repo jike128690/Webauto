@@ -4,6 +4,8 @@
 对应 cases/ptz_api_case.py::main() 的资源编排逻辑：
 浏览器启动/登录/进预览/速度固定整个 session 只做一次，
 方向与变倍用例共享同一登录会话（pytest 默认按序串行，符合物理设备的状态依赖）。
+新采样链路（PtzPoller 专线程常驻采样）同样 session 级起停一次：
+等停/取现值经 StopDetector/PtzStore 走常驻采样，而非逐次轮询设备。
 """
 
 from pathlib import Path
@@ -18,6 +20,8 @@ from cases.ptz_api_case import MOVE_SPEED
 from client.ptz_client import PtzClient
 from config import cfg
 from config.logger import logger
+from consumers import StopDetector
+from devices.ptz import PtzPoller
 
 
 @pytest.fixture(scope="session")
@@ -29,6 +33,23 @@ def ptz_api() -> PtzClient:
         logger.warning(f"站点 {site_host} 与接口主机 {api_host} 不一致，"
                        "请确认是同一台球机，否则断言无意义")
     return PtzClient.from_config()
+
+
+@pytest.fixture(scope="session")
+def ptz_sampler(ptz_api: PtzClient):
+    """新采样链路：专线程常驻采样整个会话（query 复用 ptz_api 的客户端）。
+
+    PtzPoller 一次性生命周期与 session 作用域天然匹配：起停各一次；
+    空闲期以 IDLE 心跳采样，保持缓存新鲜与断连感知。
+    """
+    with PtzPoller(query=ptz_api.get_position) as ptz:
+        yield ptz
+
+
+@pytest.fixture()
+def stop_detector(ptz_sampler: PtzPoller) -> StopDetector:
+    """判停消费方：每用例新建（需求登记随用例进出释放，节奏自动回落）。"""
+    return StopDetector(ptz_sampler.store, ptz_sampler.manager)
 
 
 @pytest.fixture(scope="session")

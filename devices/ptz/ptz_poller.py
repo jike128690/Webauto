@@ -40,8 +40,13 @@ class PtzPoller:
     #: 启动/停止握手超时（秒）
     _HANDSHAKE_TIMEOUT_S = 5.0
 
-    def __init__(self, query=None, store: PtzStore | None = None, *,
-                 level: SamplingLevel = SamplingLevel.IDLE):
+    def __init__(
+        self,
+        query=None,
+        store: PtzStore | None = None,
+        *,
+        level: SamplingLevel = SamplingLevel.IDLE,
+    ):
         """query 缺省为 PtzClient.from_config().get_position（测试注入假查询即可离线跑）。"""
         if query is None:
             query = PtzClient.from_config().get_position
@@ -51,8 +56,8 @@ class PtzPoller:
         self.manager = SamplingRequestManager(self._poller)
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._ready = threading.Event()          # 主线程 <- 专线程：启动就绪
-        self._stop_requested = asyncio.Event()   # 循环内等待停止请求
+        self._ready = threading.Event()  # 主线程 <- 专线程：启动就绪
+        self._stop_requested = asyncio.Event()  # 循环内等待停止请求
         self._stopped_once = False
 
     # ---- 生命周期 ----
@@ -69,7 +74,8 @@ class PtzPoller:
             return
         self._ready.clear()
         self._thread = threading.Thread(
-            target=self._run_loop, name="ptz-poller", daemon=True)
+            target=self._run_loop, name="ptz-poller", daemon=True
+        )
         self._thread.start()
         if not self._ready.wait(timeout=self._HANDSHAKE_TIMEOUT_S):
             raise RuntimeError("PTZ 采样循环启动超时")
