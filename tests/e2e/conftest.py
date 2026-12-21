@@ -21,6 +21,7 @@ from client.ptz_client import PtzClient
 from config import cfg
 from config.logger import logger
 from consumers import StopDetector
+from core.ptz import MirrorTracker
 from devices.ptz import PtzPoller
 
 
@@ -50,6 +51,12 @@ def ptz_sampler(ptz_api: PtzClient):
 def stop_detector(ptz_sampler: PtzPoller) -> StopDetector:
     """判停消费方：每用例新建（需求登记随用例进出释放，节奏自动回落）。"""
     return StopDetector(ptz_sampler.store, ptz_sampler.manager)
+
+
+@pytest.fixture(scope="session")
+def mirror() -> MirrorTracker:
+    """镜像观测收集器（session 级）：各方向用例判定通过后记录，汇总用例成对归类。"""
+    return MirrorTracker()
 
 
 @pytest.fixture(scope="session")

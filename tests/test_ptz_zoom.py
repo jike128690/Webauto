@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""core.ptz 变倍判定单元测试：Z 0~16384 与 1~25x 线性换算、Z 增量方向/幅度判定。
+"""core.ptz 变倍判定单元测试：Z 0~16384 与 1~25x 线性换算、幅度主判定与方向标注。
 
 不依赖设备与浏览器，可直接运行：
   python -m unittest discover -s tests
@@ -44,7 +44,7 @@ class ZoomConversionTest(unittest.TestCase):
 
 
 class ZoomJudgeTest(unittest.TestCase):
-    """check_zoom / is_zoomed_in 的方向与幅度判定。"""
+    """check_zoom / is_zoomed_in 的幅度主判定与方向辅助标注。"""
 
     def setUp(self) -> None:
         self.k = PtzKinematics()
@@ -53,6 +53,7 @@ class ZoomJudgeTest(unittest.TestCase):
         result = check_zoom(pos(0), pos(4096), expected_sign=1,
                             min_delta_raw=341, kinematics=self.k)
         self.assertTrue(result.ok)
+        self.assertFalse(result.reversed)
         self.assertEqual(result.direction, "放大")
         self.assertAlmostEqual(result.before_factor, 1.0)
         self.assertAlmostEqual(result.after_factor, 7.0)
@@ -63,13 +64,16 @@ class ZoomJudgeTest(unittest.TestCase):
         result = check_zoom(pos(8192), pos(4096), expected_sign=-1,
                             min_delta_raw=341, kinematics=self.k)
         self.assertTrue(result.ok)
+        self.assertFalse(result.reversed)
         self.assertEqual(result.direction, "缩小")
         self.assertAlmostEqual(result.delta_factor, -6.0)
 
-    def test_opposite_direction_fails(self) -> None:
+    def test_opposite_direction_passes_marked_reversed(self) -> None:
+        # 方向辅助判定：反向不判错，幅度达标即通过，仅标 reversed（变倍反向）
         result = check_zoom(pos(0), pos(4096), expected_sign=-1,
                             min_delta_raw=341, kinematics=self.k)
-        self.assertFalse(result.ok)
+        self.assertTrue(result.ok)
+        self.assertTrue(result.reversed)
 
     def test_below_threshold_fails(self) -> None:
         # Z 增量 10 < 341（线性约 0.0146x）
@@ -90,6 +94,7 @@ class ZoomJudgeTest(unittest.TestCase):
         result = check_zoom(pos(5000), pos(5000), expected_sign=1,
                             min_delta_raw=341, kinematics=self.k)
         self.assertFalse(result.ok)
+        self.assertFalse(result.reversed)
         self.assertEqual(result.direction, "无变化")
 
     def test_is_zoomed_in(self) -> None:

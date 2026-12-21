@@ -13,6 +13,8 @@ allure-results/
 allure-report/
 allure-result/
 acl-repair/
+# VS Code 编辑器配置与备份（本机个人配置，勿入库）
+.vscode/
 # GNU Global / Notepad++ gtags 索引产物（本机生成，勿入库）
 GTAGS
 GRTAGS

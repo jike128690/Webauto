@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """实时预览视图：导航 + 功能块组合（具体操作见各组件类）。
 
 组件划分：
@@ -23,9 +22,9 @@ class PreviewPage(BasePage):
     OPEN_LEFT_SEL = "#open_left"
     CLOSE_LEFT_SEL = "#close_left"
     MEDIA_PLAYER = "#rtc_media_player"
+    NAV_SEL = "#preview"  # 跨语言稳定 id（中文"预览"/英文"Live"均指向同一元素）
 
-    def __init__(self, page: Page, url: str | None = None,
-                 name: str | None = None):
+    def __init__(self, page: Page, url: str | None = None, name: str | None = None):
         """初始化视图并组合功能块组件。"""
         super().__init__(page, url, name)
         self.ptz = PTZPanel(page)
@@ -34,9 +33,8 @@ class PreviewPage(BasePage):
         self.tools = ToolBox(page)
 
     def open(self) -> None:
-        """点击导航进入本视图。"""
-        self.page.get_by_role("link", name="预览",
-                              description="实时预览监控画面").click()
+        """点击导航进入本视图（#preview 为稳定 id，不随界面语言变化）。"""
+        self.click(self.NAV_SEL)
         self.wait_ready()
 
     def open_left(self) -> None:

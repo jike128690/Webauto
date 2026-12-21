@@ -16,9 +16,10 @@
     路径（快路径免重采；慢路径登记 PRECISION 催生产），现值取 store.latest()；
   - 脚本直跑（旧同步链路，缺省）：assert_ptz_stopped + get_position 原样保留。
 
-判定升级：角度不再只比偏移量，而是校验**方向**是否正确（方向键接反、云台自动翻转
-这类问题只看幅度是发现不了的）；变倍同样校验**Z 增量方向与幅度**，并区分“已到
-1x/25x 端点”的环境限制。
+判定哲学（镜像容忍）：过/不过只看**幅度**（|Δ| >= 阈值）；方向与预期
+相反不判错——标注为镜像（left/right 整对反=左右镜像、up/down 整对反=
+上下镜像、全反=云台镜像、zoom 反=变倍反向），仅**单边反向**（不成对、
+无法归类镜像）判失败；限位/端点导致的幅度不足保留“非故障”诊断。
 
 限位守卫：俯仰为 360° 垂直圆（0°=水平、上仰为正），上仰上限 +90°（原生 9000）、
 下俯下限 −30°（原生 33000）。若 up/down 测试起始位置已逼近限位（距限位不足最小行程），
@@ -49,7 +50,7 @@ from client.ptz_client import PtzClient
 from config import cfg
 from config.logger import logger
 from consumers import StopDetector, archive_samples
-from core.ptz import PtzKinematics, PtzPosition
+from core.ptz import MirrorTracker, PtzKinematics, PtzPosition
 from core.vision.evidence import EvidenceStore
 from devices.ptz import PtzStore
 
@@ -202,10 +203,12 @@ def _ensure_zoom_room(stop_and_read: Callable[[], PtzPosition],
 
 def zoom_and_assert(ptz_api: PtzClient, preview: PreviewPage, direction: str, *,
                     detector: StopDetector | None = None,
-                    store: PtzStore | None = None) -> None:
+                    store: PtzStore | None = None,
+                    mirror: MirrorTracker | None = None) -> None:
     """单个变倍方向完整链路：等停 -> 记 before -> UI 长按变倍 -> 等停 -> 倍数断言。
 
     detector/store 成对传入走新采样链路（e2e）；缺省走旧同步链路（脚本直跑）。
+    mirror 传入时记录方向观测（幅度达标后），供镜像归类汇总。
     """
     k = _kinematics()
     stop_and_read = _make_stop_and_read(ptz_api, detector, store)
@@ -229,9 +232,11 @@ def zoom_and_assert(ptz_api: PtzClient, preview: PreviewPage, direction: str, *,
     after = stop_and_read()
     logger.info(f"[{direction}] after:  {k.describe(after)}")
 
-    # 4. 接口断言：Z 增量方向正确 + 幅度达标（阈值/方向期望取自 config）
+    # 4. 接口断言：幅度达标即通过（方向反向由 MirrorTracker 标注归类）
     try:
-        assert_ptz_moved(before, after, direction)
+        result = assert_ptz_moved(before, after, direction)
+        if mirror is not None:
+            mirror.record(direction, result.reversed)
         logger.success(f"[{direction}] 接口判定通过")
     except AssertionError as e:
         _save_evidence(preview, direction, before, after, str(e), k, store=store)
@@ -240,13 +245,15 @@ def zoom_and_assert(ptz_api: PtzClient, preview: PreviewPage, direction: str, *,
 
 def move_and_assert(ptz_api: PtzClient, preview: PreviewPage, direction: str, *,
                     detector: StopDetector | None = None,
-                    store: PtzStore | None = None) -> None:
+                    store: PtzStore | None = None,
+                    mirror: MirrorTracker | None = None) -> None:
     """单个方向完整链路：等停 -> 记 before -> UI 转动 -> 等停 -> 记 after -> 方向断言。
 
     先等云台静止再记 before，避免上一次动作污染差值；
     up/down 方向额外走限位守卫（必要时先反向让行程）；
     断言失败时留存现场后重新抛出 AssertionError。
     detector/store 成对传入走新采样链路（e2e）；缺省走旧同步链路（脚本直跑）。
+    mirror 传入时记录方向观测（幅度达标后），供镜像归类汇总。
     """
     k = _kinematics()
     stop_and_read = _make_stop_and_read(ptz_api, detector, store)
@@ -273,9 +280,11 @@ def move_and_assert(ptz_api: PtzClient, preview: PreviewPage, direction: str, *,
     after = stop_and_read()
     logger.info(f"[{direction}] after:  {k.describe(after)}")
 
-    # 4. 接口断言：方向正确 + 角度幅度达标（阈值/方向期望取自 config）
+    # 4. 接口断言：幅度达标即通过（方向反向由 MirrorTracker 标注归类）
     try:
-        assert_ptz_moved(before, after, direction)
+        result = assert_ptz_moved(before, after, direction)
+        if mirror is not None:
+            mirror.record(direction, result.reversed)
         logger.success(f"[{direction}] 接口判定通过")
     except AssertionError as e:
         _save_evidence(preview, direction, before, after, str(e), k, store=store)
@@ -376,11 +385,12 @@ def main() -> None:
 
         failed: list[str] = []
         transport_err: TransportError | None = None
+        mirror = MirrorTracker()
         runners = [(d, move_and_assert) for d in DIRECTIONS]
         runners += [(d, zoom_and_assert) for d in ZOOM_DIRECTIONS]
         for direction, runner in runners:
             try:
-                runner(ptz_api, preview, direction)
+                runner(ptz_api, preview, direction, mirror=mirror)
             except AssertionError as e:
                 failed.append(direction)
                 logger.error(f"[{direction}] 用例失败: {e}")
@@ -390,6 +400,15 @@ def main() -> None:
                 break
 
         browser.close()
+
+    # 镜像归类：成对反向仅标注；单边反向（不成对、无法归类）判失败
+    if transport_err is None:
+        for finding in mirror.findings():
+            logger.info(f"镜像检测：{finding}")
+        for direction in mirror.single_sided():
+            if direction not in failed:
+                failed.append(direction)
+                logger.error(f"[{direction}] 单边反向（不成对，无法归类镜像），判失败")
 
     if transport_err is not None:
         raise SystemExit(f"设备接口异常: {transport_err}")

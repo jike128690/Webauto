@@ -25,19 +25,19 @@ class PTZPanel(BaseComponent):
     PTZ_LEFT_DOWN_SEL = "#ptzleftdown"
     PTZ_LEFT_SEL = "#ptzleft"
     PTZ_LEFT_UP_SEL = "#ptzleftup"
-    ZOOM_TAB = "变倍"
+    ZOOM_TAB_SEL = "#zoomlbl"          # “变倍/Zoom”页签（跨语言稳定 id）
     PTZ_ZOOM_ADD_SEL = "#ptz_zoomAdd"
     PTZ_ZOOM_SUB_SEL = "#ptz_zoomSub"
     FOCUS_LABEL_SEL = "#focuslbl"
     PTZ_FOCUS_ADD_SEL = "#ptz_focusAdd"
     PTZ_FOCUS_SUB_SEL = "#ptz_focusSub"
-    IRIS_TAB = "光圈"
+    IRIS_TAB_SEL = "#irislbl"          # “光圈/Iris”页签（跨语言稳定 id）
     PTZ_IRIS_ADD_SEL = "#ptz_irisAdd"
     PTZ_IRIS_SUB_SEL = "#ptz_irisSub"
-    PRESET_LABEL = "预置位:"
+    PRESET_LABEL_SEL = "#prepointlbl"  # “预置位/Preset”标签（跨语言稳定 id）
     PREPOINT_SEL = "#prepoint"
-    PRESET_CALL_TITLE = "调用预置点"
-    PRESET_SET_TITLE = "设置预置点"
+    PRESET_CALL_SEL = "#prepoint_call"  # 调用预置点按钮（title 仅是悬浮提示，id 才稳定）
+    PRESET_SET_SEL = "#prepoint_set"    # 设置预置点按钮（同上）
 
     # 方向 -> 选择器直查表
     _DIR_SEL = {
@@ -71,14 +71,14 @@ class PTZPanel(BaseComponent):
         """云台变倍（正=放大，负=缩小）。"""
         sel = self.PTZ_ZOOM_ADD_SEL if amount > 0 else self.PTZ_ZOOM_SUB_SEL
         with self.action_mark(f"ptz.zoom:{amount:+d}"):
-            self.page.get_by_text(self.ZOOM_TAB, exact=True).click()
+            self.click(self.ZOOM_TAB_SEL)
             self.click(sel, click_count=abs(amount))
 
     def hold_zoom(self, duration_ms: int, *, out: bool = True) -> None:
         """长按变倍指定毫秒（默认缩小；按住前确保“变倍”页签已选中）。"""
         sel = self.PTZ_ZOOM_SUB_SEL if out else self.PTZ_ZOOM_ADD_SEL
         with self.action_mark("ptz.hold_zoom"):
-            self.page.get_by_text(self.ZOOM_TAB, exact=True).click()
+            self.click(self.ZOOM_TAB_SEL)
             self.press_and_hold(sel, duration_ms=duration_ms)
 
     def focus(self, amount: int = 1) -> None:
@@ -92,21 +92,21 @@ class PTZPanel(BaseComponent):
         """云台光圈（正=增大，负=减小）。"""
         sel = self.PTZ_IRIS_ADD_SEL if amount > 0 else self.PTZ_IRIS_SUB_SEL
         with self.action_mark(f"ptz.iris:{amount:+d}"):
-            self.page.get_by_text(self.IRIS_TAB, exact=True).click()
+            self.click(self.IRIS_TAB_SEL)
             self.click(sel, click_count=abs(amount))
 
     def preset_set(self, index: str) -> None:
         """设置预置点。"""
         with self.action_mark(f"ptz.preset_set:{index}"):
-            self.page.get_by_role("link", name=self.PRESET_LABEL).click()
+            self.click(self.PRESET_LABEL_SEL)
             self.click(self.PREPOINT_SEL)
             self.fill(self.PREPOINT_SEL, index)
-            self.page.get_by_title(self.PRESET_SET_TITLE).click()
+            self.click(self.PRESET_SET_SEL)
 
     def preset_call(self, index: str) -> None:
         """调用预置点。"""
         with self.action_mark(f"ptz.preset_call:{index}"):
-            self.page.get_by_role("link", name=self.PRESET_LABEL).click()
+            self.click(self.PRESET_LABEL_SEL)
             self.click(self.PREPOINT_SEL)
             self.fill(self.PREPOINT_SEL, index)
-            self.page.get_by_title(self.PRESET_CALL_TITLE).click()
+            self.click(self.PRESET_CALL_SEL)

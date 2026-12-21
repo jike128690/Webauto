@@ -8,7 +8,7 @@ class ExtendPanel(BaseComponent):
     """扩展功能面板：3D 定位/区域聚焦/区域曝光/自动扫描/语音对讲。"""
 
     # ---- 定位器 ----
-    TAB = "扩展功能"
+    TAB_SEL = "#Extended_func"  # “扩展功能/Extended”面板（跨语言稳定 id）
     ICON_3D_SEL = ".icon_3D"
     ICON_AREA_FOCUS_SEL = ".icon_Area_focus"
     ICON_ZONE_EXPOSURE_SEL = ".icon_Zone_exposure"
@@ -18,7 +18,7 @@ class ExtendPanel(BaseComponent):
     def open(self) -> None:
         """打开扩展功能面板。"""
         with self.action_mark("extend.open"):
-            self.page.get_by_text(self.TAB, exact=True).click()
+            self.click(self.TAB_SEL)
 
     def use_3d(self) -> None:
         """3D 定位。"""

@@ -5,8 +5,10 @@ from collections.abc import Callable
 from config import cfg
 from config.logger import logger
 from core.ptz import (
+    MotionCheckResult,
     PtzKinematics,
     PtzPosition,
+    ZoomCheckResult,
     check_motion,
     check_zoom,
     wait_until_stopped,
@@ -30,8 +32,11 @@ def _kinematics() -> PtzKinematics:
 
 def _assert_ptz_zoomed(
     before: PtzPosition, after: PtzPosition, direction: str, sign: int, k: PtzKinematics
-) -> None:
-    """变倍断言：按 Z 原生增量判定方向与幅度，并区分“顶到变倍端点”的限制。"""
+) -> ZoomCheckResult:
+    """变倍断言：按 Z 原生增量判定幅度，并区分“顶到变倍端点”的限制。
+
+    方向相反不判错：结果对象 reversed=True（调用方标注“变倍反向”）。
+    """
     t = cfg.thresholds.ptz
     result = check_zoom(
         before,
@@ -40,9 +45,12 @@ def _assert_ptz_zoomed(
         min_delta_raw=t.zoom_min_delta_raw,
         kinematics=k,
     )
-    logger.info(f"[{direction}] {result.summary()}")
+    # 方向相反时整行以 WARNING 呈现（镜像容忍：幅度达标即通过）
+    (logger.warning if result.reversed else logger.info)(
+        f"[{direction}] {result.summary()}"
+    )
     if result.ok:
-        return
+        return result
 
     # 端点诊断：期望方向剩余 Z 增量不足阈值 -> 设备已到最大/最小倍数（非故障）
     room = k.zoom_headroom_raw(before, sign)
@@ -58,17 +66,19 @@ def _assert_ptz_zoomed(
     raise AssertionError(f"[{direction}] 云台变倍判定未达标: {result.summary()}")
 
 
-def assert_ptz_moved(before: PtzPosition, after: PtzPosition, direction: str) -> None:
-    """断言某个方向动作产生了“方向正确 + 幅度达标”的位移。
+def assert_ptz_moved(
+    before: PtzPosition, after: PtzPosition, direction: str
+) -> MotionCheckResult | ZoomCheckResult:
+    """断言某个方向动作产生了“幅度达标”的位移（方向仅辅助标注）。
 
-    方向期望与轴映射取自 config thresholds.ptz.directions；
-    角度轴（pan/tilt）走 check_motion（°），变倍轴（zoom_in/zoom_out）走
-    check_zoom（按接口 Z 原生增量判定，线性折算的实际倍数仅作展示）；
-    方向反了或 Z 增量不足都抛 AssertionError（未达标时附完整判定摘要）。
+    过/不过只看幅度（|Δ| >= min_delta_deg / |ΔZ| >= zoom_min_delta_raw，
+    阈值与轴映射取自 config thresholds.ptz.directions）；方向与预期相反
+    **不判错**——返回结果对象的 reversed=True 供上层（MirrorTracker）
+    做成对镜像归类，日志以 WARNING 级标注；仅幅度不足抛 AssertionError。
 
-    限位守卫：若 up/down 方向未达标且起始位置距上仰上限（+90°）/下俯下限（−30°）
-    不足最小幅度，说明是“顶到限位无法再转”，属环境限制而非故障，错误信息会明确提示。
-    变倍同理：若起始已到最大/最小倍数，错误信息会提示端点受限。
+    限位守卫：若 up/down 幅度不足且起始位置距上仰上限（+90°）/下俯下限
+    （−30°）不足最小幅度，说明是“顶到限位无法再转”，属环境限制而非故障；
+    变倍同理：距最大/最小倍数不足时提示端点受限。
     """
     t = cfg.thresholds.ptz
     k = _kinematics()
@@ -76,8 +86,7 @@ def assert_ptz_moved(before: PtzPosition, after: PtzPosition, direction: str) ->
     axis, sign = str(spec.axis), int(spec.sign)
 
     if axis == "zoom":
-        _assert_ptz_zoomed(before, after, direction, sign, k)
-        return
+        return _assert_ptz_zoomed(before, after, direction, sign, k)
 
     result = check_motion(
         before,
@@ -87,9 +96,12 @@ def assert_ptz_moved(before: PtzPosition, after: PtzPosition, direction: str) ->
         min_delta_deg=t.min_delta_deg,
         kinematics=k,
     )
-    logger.info(f"[{direction}] {result.summary()}")
+    # 方向相反时整行以 WARNING 呈现（镜像容忍：幅度达标即通过）
+    (logger.warning if result.reversed else logger.info)(
+        f"[{direction}] {result.summary()}"
+    )
     if result.ok:
-        return
+        return result
 
     # 上仰上限诊断：必为正方向朝 tilt 上限的方向键(up)
     if axis == "tilt" and sign > 0:
