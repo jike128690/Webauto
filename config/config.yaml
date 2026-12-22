@@ -7,7 +7,7 @@ site:
 
 login:
   username: "admin"
-  password: "admin"
+  password: "admin1"
   remember: true
 
 timing:
@@ -29,7 +29,7 @@ device_api:
   retries: 2
   auth:
     user: "admin"
-    pwd: "admin"
+    pwd: "admin1"
 
 # 云台坐标换算（设备规格）：角度与变倍原生读数 <-> 物理量，判定层据此换算
 ptz_kinematics:

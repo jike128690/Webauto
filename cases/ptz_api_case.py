@@ -27,7 +27,9 @@
 先自动反向让出行程再测，避免把“顶到限位”误判为故障；断言层也会给出明确诊断。
 变倍端点守卫：起始已到最大/最小倍数时，先反向变倍让出行程再测（同理）。
 
-断言失败时留存现场（页面截图 + 原始读数/角度/倍数/打标 JSON -> reports/ptz_api_case/）。
+断言失败时留存现场（页面截图 + 原始读数/角度/倍数/打标 JSON），
+e2e 经 reporting 登记后由 conftest 统一附加到 Allure；
+直跑脚本写入 reports/ptz_api_case/<run_id>/（runner 运行时写入本次 run/evidence/）。
 
 前置确认：site.url（Web UI）与 device_api.base_url（接口）需指向同一台球机，
 否则“UI 转的是这台、接口查的是那台”，断言必然失败。
@@ -56,6 +58,7 @@ from core.polling import SamplingLevel
 from core.ptz import MirrorTracker, PtzKinematics, PtzPosition
 from core.vision.evidence import EvidenceStore
 from devices.ptz import PtzStore
+from reporting import evidence_dir, record_artifact, step
 
 MOVE_DURATION_MS = 3000  # 每个方向 UI 长按时长（毫秒）
 MOVE_SPEED = 8  # 标定速度：阈值按此速度标定，改动需同步 thresholds.ptz
@@ -270,34 +273,39 @@ def zoom_and_assert(
 
     with _action_sampling(detector, direction):
         # 1. 前置：确保云台静止并取现值（角度与变倍轴均收敛）
-        pos = stop_and_read()
+        with step("等停取初始位置"):
+            pos = stop_and_read()
 
         # 变倍端点守卫：起始已在 1x/25x 端点时，先反向让出行程（环境限制，非故障）
-        pos = _ensure_zoom_room(stop_and_read, preview, k, pos, direction)
+        with step("变倍端点守卫（必要时先反向让出行程）"):
+            pos = _ensure_zoom_room(stop_and_read, preview, k, pos, direction)
 
         before = pos
         logger.info(f"[{direction}] before: {k.describe(before)}")
 
         # 2. UI 长按变倍（按住“放大/缩小”按钮持续变倍）
-        preview.ptz.hold_zoom(ZOOM_HOLD_MS, out=(direction == "zoom_out"))
-        logger.debug(f"[{direction}] 动作打标: {preview.ptz.last_action}")
-        logger.info(
-            f"[{direction}] UI 长按变倍 {ZOOM_HOLD_MS / 1000:.1f} 秒完成，等待停止..."
-        )
+        with step(f"UI 长按变倍 {direction} {ZOOM_HOLD_MS / 1000:.1f}s"):
+            preview.ptz.hold_zoom(ZOOM_HOLD_MS, out=(direction == "zoom_out"))
+            logger.debug(f"[{direction}] 动作打标: {preview.ptz.last_action}")
+            logger.info(
+                f"[{direction}] UI 长按变倍 {ZOOM_HOLD_MS / 1000:.1f} 秒完成，等待停止..."
+            )
 
         # 3. 等待云台停止（变倍轴参与收敛判定）后记录 after
-        after = stop_and_read()
-        logger.info(f"[{direction}] after:  {k.describe(after)}")
+        with step("等停并记录 after"):
+            after = stop_and_read()
+            logger.info(f"[{direction}] after:  {k.describe(after)}")
 
     # 4. 接口断言：幅度达标即通过（方向反向由 MirrorTracker 标注归类）
-    try:
-        result = assert_ptz_moved(before, after, direction)
-        if mirror is not None:
-            mirror.record(direction, result.reversed)
-        logger.success(f"[{direction}] 接口判定通过")
-    except AssertionError as e:
-        _save_evidence(preview, direction, before, after, str(e), k, store=store)
-        raise
+    with step("接口幅度断言"):
+        try:
+            result = assert_ptz_moved(before, after, direction)
+            if mirror is not None:
+                mirror.record(direction, result.reversed)
+            logger.success(f"[{direction}] 接口判定通过")
+        except AssertionError as e:
+            _save_evidence(preview, direction, before, after, str(e), k, store=store)
+            raise
 
 
 def move_and_assert(
@@ -324,37 +332,43 @@ def move_and_assert(
 
     with _action_sampling(detector, direction):
         # 1. 前置：确保云台静止并取现值（收敛判停参数取自 config thresholds.ptz）
-        pos = stop_and_read()
+        with step("等停取初始位置"):
+            pos = stop_and_read()
 
         # 限位守卫：up/down 起始若逼近上仰上限/下俯下限，先反向让出行程（环境限制，非故障）
-        if direction == "up":
-            pos = _ensure_up_room(stop_and_read, preview, k, pos)
-        if direction == "down":
-            pos = _ensure_down_room(stop_and_read, preview, k, pos)
+        if direction in ("up", "down"):
+            with step("限位守卫（必要时先反向让出行程）"):
+                if direction == "up":
+                    pos = _ensure_up_room(stop_and_read, preview, k, pos)
+                if direction == "down":
+                    pos = _ensure_down_room(stop_and_read, preview, k, pos)
 
         before = pos
         logger.info(f"[{direction}] before: {k.describe(before)}")
 
         # 2. UI 触发转动（move_and_hold 内部自动打标 t_start/t_end）
-        preview.ptz.move_and_hold(direction, duration_ms=MOVE_DURATION_MS)
-        logger.debug(f"[{direction}] 动作打标: {preview.ptz.last_action}")
-        logger.info(
-            f"[{direction}] UI 长按 {MOVE_DURATION_MS / 1000:.0f} 秒完成，等待停止..."
-        )
+        with step(f"UI 长按 {direction} {MOVE_DURATION_MS / 1000:.0f}s"):
+            preview.ptz.move_and_hold(direction, duration_ms=MOVE_DURATION_MS)
+            logger.debug(f"[{direction}] 动作打标: {preview.ptz.last_action}")
+            logger.info(
+                f"[{direction}] UI 长按 {MOVE_DURATION_MS / 1000:.0f} 秒完成，等待停止..."
+            )
 
         # 3. 等待云台停止后记录 after
-        after = stop_and_read()
-        logger.info(f"[{direction}] after:  {k.describe(after)}")
+        with step("等停并记录 after"):
+            after = stop_and_read()
+            logger.info(f"[{direction}] after:  {k.describe(after)}")
 
     # 4. 接口断言：幅度达标即通过（方向反向由 MirrorTracker 标注归类）
-    try:
-        result = assert_ptz_moved(before, after, direction)
-        if mirror is not None:
-            mirror.record(direction, result.reversed)
-        logger.success(f"[{direction}] 接口判定通过")
-    except AssertionError as e:
-        _save_evidence(preview, direction, before, after, str(e), k, store=store)
-        raise
+    with step("接口幅度断言"):
+        try:
+            result = assert_ptz_moved(before, after, direction)
+            if mirror is not None:
+                mirror.record(direction, result.reversed)
+            logger.success(f"[{direction}] 接口判定通过")
+        except AssertionError as e:
+            _save_evidence(preview, direction, before, after, str(e), k, store=store)
+            raise
 
 
 def _save_evidence(
@@ -368,11 +382,12 @@ def _save_evidence(
 ) -> None:
     """断言失败时留存现场：页面截图 + 原始/角度/打标数据 JSON（同目录归档）。
 
-    证据双写：先落盘 reports/ptz_api_case/，再附加到 Allure 报告
-    （tests/e2e 经 pytest + allure-pytest 运行时；脚本直跑时跳过附加）。
+    证据先落盘，再登记给 conftest 附加到 Allure：
+    e2e 经 pytest 运行时由 tests/e2e/conftest.py 统一附加；
+    脚本直跑无收集器时仅落盘（证据目录按 run_id 隔离）。
     新链路（store 非空）追加整段采样窗口归档（序号/时间戳/stale 随档）。
     """
-    ev = EvidenceStore(EVIDENCE_DIR)
+    ev = EvidenceStore(evidence_dir(EVIDENCE_DIR))
     png_path = preview.screenshot(f"fail_{direction}", save_dir=ev.run_dir)
     json_path = ev.save_json(
         f"fail_{direction}",
@@ -393,45 +408,23 @@ def _save_evidence(
             "action_log": preview.ptz.action_log,
         },
     )
+    record_artifact(
+        png_path, name=f"fail_{direction}_screenshot", mime="image/png"
+    )
+    record_artifact(
+        json_path, name=f"fail_{direction}_data", mime="application/json"
+    )
     if store is not None:
         # 新链路：采样窗口整段随档（含 stale 状态与样本序号）
         samples_path = archive_samples(
             ev, store, f"fail_{direction}_samples", reason=msg
         )
-        _attach_file(samples_path, f"fail_{direction}_samples")
+        record_artifact(
+            samples_path,
+            name=f"fail_{direction}_samples",
+            mime="application/json",
+        )
     logger.error(f"[{direction}] 证据已存至 {ev.run_dir}")
-    _attach_to_allure(direction, png_path, json_path)
-
-
-def _attach_file(path: Path, name: str) -> None:
-    """把单个 JSON 证据附加到 Allure（无 Allure 生命周期时跳过）。"""
-    try:
-        import allure
-
-        allure.attach.file(
-            str(path), name=name, attachment_type=allure.attachment_type.JSON
-        )
-    except Exception as e:  # 脚本直跑无 Allure 生命周期，静默跳过不影响留证
-        logger.debug(f"跳过 Allure 附加: {e}")
-
-
-def _attach_to_allure(direction: str, png: Path, data: Path) -> None:
-    """把落盘证据附加到 Allure 报告（pytest 运行时；脚本直跑无上下文则跳过）。"""
-    try:
-        import allure
-
-        allure.attach.file(
-            str(png),
-            name=f"fail_{direction}_screenshot",
-            attachment_type=allure.attachment_type.PNG,
-        )
-        allure.attach.file(
-            str(data),
-            name=f"fail_{direction}_data",
-            attachment_type=allure.attachment_type.JSON,
-        )
-    except Exception as e:  # 无 Allure 生命周期（脚本直跑）时静默跳过，不影响留证
-        logger.debug(f"[{direction}] 跳过 Allure 附加: {e}")
 
 
 def main() -> None:

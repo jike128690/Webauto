@@ -13,7 +13,7 @@
 
 注意：云台是物理有状态设备，用例必须按序串行（pytest 默认即是）；
 禁止 -n 并行（xdist 会打乱方向序列与云台状态）。
-断言失败时证据双写：reports/ptz_api_case/ 落盘 + Allure 报告附加。
+断言失败时证据先在本次 run 的 evidence/ 落盘，再由 conftest 统一附加到 Allure 报告。
 """
 
 import allure
@@ -30,6 +30,8 @@ from config.logger import logger
 pytestmark = pytest.mark.e2e
 
 
+@allure.epic("云台")
+@allure.tag("real-device")
 @allure.feature("云台接口判定")
 @allure.story("方向转动")
 @allure.severity(allure.severity_level.CRITICAL)
@@ -48,6 +50,8 @@ def test_ptz_move(ptz_api, preview, stop_detector, ptz_sampler, mirror, directio
         )
 
 
+@allure.epic("云台")
+@allure.tag("real-device")
 @allure.feature("云台接口判定")
 @allure.story("变倍")
 @allure.severity(allure.severity_level.CRITICAL)
@@ -66,6 +70,8 @@ def test_ptz_zoom(ptz_api, preview, stop_detector, ptz_sampler, mirror, directio
         )
 
 
+@allure.epic("云台")
+@allure.tag("real-device")
 @allure.feature("云台接口判定")
 @allure.story("镜像检测")
 @allure.severity(allure.severity_level.NORMAL)

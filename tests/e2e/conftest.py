@@ -6,11 +6,17 @@
 方向与变倍用例共享同一登录会话（pytest 默认按序串行，符合物理设备的状态依赖）。
 新采样链路（PtzPoller 专线程常驻采样）同样 session 级起停一次：
 等停/取现值经 StopDetector/PtzStore 走常驻采样，而非逐次轮询设备。
+
+报告侧：用例通过 reporting.artifacts 登记失败证据，由本 conftest 的
+pytest_runtest_makereport 钩子统一附加到 Allure（setup/call/teardown 失败均覆盖，
+并兜底截图、页面信息与 loguru 日志切片）。
 """
 
+import re
 from pathlib import Path
 from urllib.parse import urlparse
 
+import allure
 import pytest
 from playwright.sync_api import sync_playwright
 
@@ -23,6 +29,187 @@ from config.logger import logger
 from consumers import StopDetector
 from core.ptz import MirrorTracker
 from devices.ptz import PtzPoller
+from reporting import clear_artifacts, evidence_dir, record_artifact, take_artifacts
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_ACTIVE_PAGE = None
+_LOG_LINES: list[str] = []
+_LOG_SINK_ID: int | None = None
+
+
+def _safe_name(text: str) -> str:
+    """把 nodeid 规整为可用于 Windows 文件名的片段。"""
+    cleaned = re.sub(r"[^A-Za-z0-9_.-]+", "_", text).strip("_")
+    return cleaned[:80] or "test"
+
+
+def _attach_artifact(artifact) -> None:
+    """把登记的单个证据文件附加到 Allure（无上下文时静默跳过）。"""
+    try:
+        types = {
+            "image/png": allure.attachment_type.PNG,
+            "application/json": allure.attachment_type.JSON,
+            "text/plain": allure.attachment_type.TEXT,
+        }
+        allure.attach.file(
+            str(artifact.path),
+            name=artifact.name,
+            attachment_type=types.get(artifact.mime, allure.attachment_type.TEXT),
+        )
+    except Exception as e:
+        logger.debug(f"跳过 Allure 附加 {artifact.name}: {e}")
+
+
+def _attach_path(path: Path, name: str, mime: str) -> None:
+    """按路径临时附加单个证据文件。"""
+    try:
+        types = {
+            "image/png": allure.attachment_type.PNG,
+            "application/json": allure.attachment_type.JSON,
+            "text/plain": allure.attachment_type.TEXT,
+        }
+        allure.attach.file(
+            str(path),
+            name=name,
+            attachment_type=types.get(mime, allure.attachment_type.TEXT),
+        )
+    except Exception as e:
+        logger.debug(f"跳过 Allure 附加 {name}: {e}")
+
+
+def _attach_text(body: str, name: str) -> None:
+    """附加文本内容（页面信息/日志切片）。"""
+    try:
+        allure.attach(body, name=name, attachment_type=allure.attachment_type.TEXT)
+    except Exception as e:
+        logger.debug(f"跳过 Allure 文本附加 {name}: {e}")
+
+
+def _fallback_screenshot(item, phase: str) -> Path | None:
+    """用例失败时对当前页面兜底截图（setup 阶段由 preview 夹具自行处理）。"""
+    page = _ACTIVE_PAGE
+    if page is None:
+        return None
+    try:
+        out_dir = evidence_dir(PROJECT_ROOT / "reports" / "ptz_api_case")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        path = out_dir / f"fail_{phase}_{_safe_name(item.nodeid)}.png"
+        page.screenshot(path=str(path), full_page=True)
+        return path
+    except Exception as e:
+        logger.debug(f"失败兜底截图失败: {e}")
+        return None
+
+
+def _capture_setup_failure(page, exc: Exception) -> None:
+    """preview 夹具 setup 失败时先截图留证再关闭浏览器。"""
+    try:
+        out_dir = evidence_dir(PROJECT_ROOT / "reports" / "ptz_api_case")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        png = out_dir / "fail_setup_screenshot.png"
+        page.screenshot(path=str(png), full_page=True)
+        record_artifact(png, name="fail_setup_screenshot", mime="image/png")
+        info = out_dir / "fail_setup_page_info.txt"
+        info.write_text(
+            "\n".join(
+                [
+                    "phase=setup",
+                    f"url={page.url}",
+                    f"title={page.title()}",
+                    f"error={exc}",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        record_artifact(info, name="fail_setup_page_info", mime="text/plain")
+    except Exception as e:
+        logger.debug(f"setup 失败留证失败: {e}")
+
+
+def _attach_page_info(item, report, artifacts) -> None:
+    """附加失败阶段/页面 URL/标题/异常摘要（setup 已有页面信息时不重复）。"""
+    if any(a.name == "fail_setup_page_info" for a in artifacts):
+        return
+    lines = [
+        f"phase={report.when}",
+        f"nodeid={item.nodeid}",
+        f"outcome={report.outcome}",
+    ]
+    page = _ACTIVE_PAGE
+    if page is not None:
+        try:
+            lines.append(f"url={page.url}")
+        except Exception:
+            pass
+        try:
+            lines.append(f"title={page.title()}")
+        except Exception:
+            pass
+    if report.failed:
+        error_text = getattr(report, "longreprtext", str(report.longrepr))
+        lines.append(f"error={error_text[:2000]}")
+    _attach_text("\n".join(lines), f"page_info_{report.when}")
+
+
+def _attach_logs(phase: str) -> None:
+    """附加当前用例的 loguru 日志切片（最多保留最后 300 行/30000 字符）。"""
+    if not _LOG_LINES:
+        return
+    text = "\n".join(_LOG_LINES[-300:])
+    if len(text) > 30000:
+        text = text[-30000:]
+    _attach_text(text, f"loguru_{phase}")
+
+
+def pytest_sessionstart(session) -> None:
+    """会话级日志收集 sink：保留环形缓冲，失败时随报告附加切片。"""
+    global _LOG_SINK_ID
+
+    def _sink(message):
+        _LOG_LINES.append(str(message).rstrip())
+        if len(_LOG_LINES) > 2000:
+            del _LOG_LINES[:500]
+
+    _LOG_SINK_ID = logger.add(
+        _sink,
+        level=cfg.log.level,
+        format="{time:HH:mm:ss.SSS} | {level: <7} | {message}",
+    )
+
+
+def pytest_sessionfinish(session, exitstatus) -> None:
+    """会话结束移除日志 sink。"""
+    global _LOG_SINK_ID
+    if _LOG_SINK_ID is not None:
+        try:
+            logger.remove(_LOG_SINK_ID)
+        except ValueError:
+            pass
+        _LOG_SINK_ID = None
+
+
+def pytest_runtest_logstart(nodeid, location) -> None:
+    """每个用例开始时重置证据收集器与日志切片。"""
+    clear_artifacts()
+    _LOG_LINES.clear()
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """任何阶段失败都附加证据：登记产物 + 兜底截图 + 页面信息 + 日志切片。"""
+    outcome = yield
+    report = outcome.get_result()
+    if not report.failed:
+        return
+    artifacts = take_artifacts()
+    for artifact in artifacts:
+        _attach_artifact(artifact)
+    if not any(a.mime == "image/png" for a in artifacts):
+        shot = _fallback_screenshot(item, report.when)
+        if shot is not None:
+            _attach_path(shot, f"fail_{report.when}_screenshot", "image/png")
+    _attach_page_info(item, report, artifacts)
+    _attach_logs(report.when)
 
 
 @pytest.fixture(scope="session")
@@ -62,13 +249,16 @@ def mirror() -> MirrorTracker:
 @pytest.fixture(scope="session")
 def preview() -> PreviewPage:
     """登录内网站点并进入实时预览，云台速度固定到阈值标定基准。"""
+    global _ACTIVE_PAGE
     logger.info("启动浏览器（系统 Chrome）并登录内网站点")
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="chrome", headless=cfg.site.headless)
+        page = None
         try:
             context = browser.new_context(
                 ignore_https_errors=cfg.site.ignore_https_errors)
             page = context.new_page()
+            _ACTIVE_PAGE = page
 
             login = LoginPage(page, url=cfg.site.url, name="login")
             login.goto()
@@ -81,30 +271,10 @@ def preview() -> PreviewPage:
             view.speed.set(MOVE_SPEED)
             logger.info(f"进入实时预览，云台速度固定为 {MOVE_SPEED}（标定基准）")
             yield view
+        except Exception as exc:
+            if page is not None:
+                _capture_setup_failure(page, exc)
+            raise
         finally:
+            _ACTIVE_PAGE = None
             browser.close()
-
-
-def pytest_sessionfinish(session, exitstatus) -> None:
-    """写 Allure 环境信息：报告首页环境区显示站点/接口/阈值等关键配置。
-
-    仅在带 --alluredir 运行时生效；单测直跑（未加载本 conftest）不受影响。
-    值只写 ASCII：Allure 按 Java Properties（ISO-8859-1）读取，非 ASCII 会乱码。
-    """
-    alluredir = session.config.getoption("--alluredir", default=None)
-    if not alluredir:
-        return
-    t = cfg.thresholds.ptz
-    lines = [
-        f"site.url={cfg.site.url}",
-        f"device_api.base_url={cfg.device_api.base_url}",
-        f"browser=chrome({'headless' if cfg.site.headless else 'headed'})",
-        f"ptz.speed={MOVE_SPEED}",
-        f"ptz.min_delta_deg={t.min_delta_deg}",
-        f"ptz.zoom_min_delta_raw={t.zoom_min_delta_raw}",
-        f"ptz.stop_count={t.stop_count} @ {t.poll_interval_ms}ms",
-    ]
-    out = Path(alluredir)
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "environment.properties").write_text(
-        "\n".join(lines) + "\n", encoding="utf-8")

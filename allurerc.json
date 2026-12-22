@@ -1,0 +1,31 @@
+{
+  "name": "WebAutomation E2E",
+  "historyPath": "./reports/allure/history.jsonl",
+  "appendHistory": true,
+  "historyLimit": 20,
+  "categories": [
+    {
+      "id": "env-unreachable",
+      "name": "环境/设备不可达",
+      "matchedStatuses": ["failed", "broken"],
+      "messageRegex": ".*(TransportError|ConnectionError|TimeoutError|ConnectionRefused|不可达|无法连接|登录失败|启动浏览器|Executable doesn't exist|net::ERR_).*"
+    },
+    {
+      "id": "limit-guard",
+      "name": "限位/端点非故障",
+      "matchedStatuses": ["failed"],
+      "messageRegex": ".*(顶到上限|顶到下限|端点受限|无法产生预期行程).*"
+    },
+    {
+      "id": "product-mismatch",
+      "name": "产品判定未达标",
+      "matchedStatuses": ["failed"],
+      "messageRegex": ".*(判定未达标|云台运动判定未达标).*"
+    },
+    {
+      "id": "other-failures",
+      "name": "其他失败/异常",
+      "matchedStatuses": ["failed", "broken"]
+    }
+  ]
+}
