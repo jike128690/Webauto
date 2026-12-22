@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """云台接口判定用例：登录 -> 进预览 -> UI 触发转动/变倍 -> 接口断言。
 
 链路（对应 web.md 分层；等停/取现值双路径）：
@@ -14,6 +13,8 @@
 等停/取现值双路径（move_and_assert/zoom_and_assert 的 detector/store 参数）：
   - e2e（新采样链路）：传 StopDetector + PtzStore——等停走常驻采样的快/慢
     路径（快路径免重采；慢路径登记 PRECISION 催生产），现值取 store.latest()；
+    动作与等停期间登记 ACTIVE(500ms) 采样（_action_sampling），避免长按落在
+    IDLE 采样缝隙里被快路径误判为“已停止”；
   - 脚本直跑（旧同步链路，缺省）：assert_ptz_stopped + get_position 原样保留。
 
 判定哲学（镜像容忍）：过/不过只看**幅度**（|Δ| >= 阈值）；方向与预期
@@ -34,6 +35,7 @@
 
 import sys
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import asdict
 from pathlib import Path
 from urllib.parse import urlparse
@@ -50,16 +52,17 @@ from client.ptz_client import PtzClient
 from config import cfg
 from config.logger import logger
 from consumers import StopDetector, archive_samples
+from core.polling import SamplingLevel
 from core.ptz import MirrorTracker, PtzKinematics, PtzPosition
 from core.vision.evidence import EvidenceStore
 from devices.ptz import PtzStore
 
-MOVE_DURATION_MS = 3000                       # 每个方向 UI 长按时长（毫秒）
-MOVE_SPEED = 8                                # 标定速度：阈值按此速度标定，改动需同步 thresholds.ptz
-PREPARE_MAX_ATTEMPTS = 3                      # 上仰上限/变倍端点守卫：最多让行程次数
+MOVE_DURATION_MS = 3000  # 每个方向 UI 长按时长（毫秒）
+MOVE_SPEED = 8  # 标定速度：阈值按此速度标定，改动需同步 thresholds.ptz
+PREPARE_MAX_ATTEMPTS = 3  # 上仰上限/变倍端点守卫：最多让行程次数
 DIRECTIONS = ("left", "right", "up", "down")  # 依次验证的方向
-ZOOM_HOLD_MS = 2000                           # 每个变倍方向 UI 长按时长（毫秒）
-ZOOM_DIRECTIONS = ("zoom_out", "zoom_in")     # 依次验证的变倍方向（先缩小再放大）
+ZOOM_HOLD_MS = 2000  # 每个变倍方向 UI 长按时长（毫秒）
+ZOOM_DIRECTIONS = ("zoom_out", "zoom_in")  # 依次验证的变倍方向（先缩小再放大）
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 EVIDENCE_DIR = PROJECT_ROOT / "reports" / "ptz_api_case"
 
@@ -67,14 +70,16 @@ EVIDENCE_DIR = PROJECT_ROOT / "reports" / "ptz_api_case"
 def _kinematics() -> PtzKinematics:
     """按 config 的 ptz_kinematics 段构建换算关系（角度 + 变倍）。"""
     k = cfg.ptz_kinematics
-    return PtzKinematics(raw_per_deg=k.raw_per_deg,
-                         pan_wrap_deg=k.pan_wrap_deg,
-                         tilt_wrap_deg=k.tilt_wrap_deg,
-                         tilt_up_limit_deg=k.tilt_up_limit_deg,
-                         tilt_down_limit_deg=k.tilt_down_limit_deg,
-                         zoom_raw_max=k.zoom_raw_max,
-                         zoom_factor_min=k.zoom_factor_min,
-                         zoom_factor_max=k.zoom_factor_max)
+    return PtzKinematics(
+        raw_per_deg=k.raw_per_deg,
+        pan_wrap_deg=k.pan_wrap_deg,
+        tilt_wrap_deg=k.tilt_wrap_deg,
+        tilt_up_limit_deg=k.tilt_up_limit_deg,
+        tilt_down_limit_deg=k.tilt_down_limit_deg,
+        zoom_raw_max=k.zoom_raw_max,
+        zoom_factor_min=k.zoom_factor_min,
+        zoom_factor_max=k.zoom_factor_max,
+    )
 
 
 def _make_stop_and_read(
@@ -107,9 +112,30 @@ def _make_stop_and_read(
     return read_directly
 
 
-def _ensure_up_room(stop_and_read: Callable[[], PtzPosition],
-                    preview: PreviewPage, k: PtzKinematics,
-                    pos: PtzPosition) -> PtzPosition:
+def _action_sampling(
+    detector: StopDetector | None, direction: str
+) -> AbstractContextManager:
+    """UI 动作期间登记 ACTIVE 采样（旧同步链路无 manager 时为空操作）。
+
+    长按动作（2~3 秒）期间若 poller 仍停在 IDLE(2000ms) 档，动作可能整个
+    落在两拍采样之间：判停快路径会把动作前的静止窗口当成“已停止”，
+    after 取到旧样本导致误判。登记 ACTIVE(500ms) 后动作期间有运动样本，
+    快路径新鲜度预算也收紧为 2×500=1000ms；慢路径的 PRECISION(200ms)
+    仍优先于 ACTIVE（fastest_level 取最快）。
+    """
+    if detector is None:
+        return nullcontext()
+    return detector.manager.sampling_at(
+        SamplingLevel.ACTIVE, purpose=f"{direction}动作"
+    )
+
+
+def _ensure_up_room(
+    stop_and_read: Callable[[], PtzPosition],
+    preview: PreviewPage,
+    k: PtzKinematics,
+    pos: PtzPosition,
+) -> PtzPosition:
     """上仰上限守卫：up 起始距上限不足最小行程时，先下俯让出行程（非故障）。
 
     俯仰为 360° 垂直圆（0°=水平、上仰为正），上仰上限 +90°（原生 9000）。
@@ -123,23 +149,32 @@ def _ensure_up_room(stop_and_read: Callable[[], PtzPosition],
             if attempt:
                 logger.info(f"已为 up 预留行程：距上仰上限 {room:.2f}°")
             return pos
-        logger.warning(f"起始位置距上仰上限仅 {room:.2f}°"
-                       f"(< {min_delta:.1f}°)，云台顶到上限无法上仰；"
-                       "先执行一次下俯预留行程（非故障）")
+        logger.warning(
+            f"起始位置距上仰上限仅 {room:.2f}°"
+            f"(< {min_delta:.1f}°)，云台顶到上限无法上仰；"
+            "先执行一次下俯预留行程（非故障）"
+        )
         preview.ptz.move_and_hold("down", duration_ms=MOVE_DURATION_MS)
         pos = stop_and_read()
-        logger.info(f"预留后位置: {k.describe(pos)}, "
-                    f"距上仰上限 {k.up_limit_distance_deg(pos):.2f}°")
+        logger.info(
+            f"预留后位置: {k.describe(pos)}, "
+            f"距上仰上限 {k.up_limit_distance_deg(pos):.2f}°"
+        )
     room = k.up_limit_distance_deg(pos)
     if room < min_delta:
-        logger.warning(f"{PREPARE_MAX_ATTEMPTS} 次下俯后距上仰上限仍仅 "
-                       f"{room:.2f}°，up 判定可能受上限限制")
+        logger.warning(
+            f"{PREPARE_MAX_ATTEMPTS} 次下俯后距上仰上限仍仅 "
+            f"{room:.2f}°，up 判定可能受上限限制"
+        )
     return pos
 
 
-def _ensure_down_room(stop_and_read: Callable[[], PtzPosition],
-                      preview: PreviewPage, k: PtzKinematics,
-                      pos: PtzPosition) -> PtzPosition:
+def _ensure_down_room(
+    stop_and_read: Callable[[], PtzPosition],
+    preview: PreviewPage,
+    k: PtzKinematics,
+    pos: PtzPosition,
+) -> PtzPosition:
     """下俯下限守卫：down 起始距下限不足最小行程时，先上仰让出行程（非故障）。
 
     俯仰为 360° 垂直圆（0°=水平、上仰为正），下俯下限 −30°（原生 33000）。
@@ -155,23 +190,33 @@ def _ensure_down_room(stop_and_read: Callable[[], PtzPosition],
             if attempt:
                 logger.info(f"已为 down 预留行程：距下俯下限 {room:.2f}°")
             return pos
-        logger.warning(f"起始位置距下俯下限仅 {room:.2f}°"
-                       f"(< {min_delta:.1f}°)，云台顶到下限无法下俯；"
-                       "先执行一次上仰预留行程（非故障）")
+        logger.warning(
+            f"起始位置距下俯下限仅 {room:.2f}°"
+            f"(< {min_delta:.1f}°)，云台顶到下限无法下俯；"
+            "先执行一次上仰预留行程（非故障）"
+        )
         preview.ptz.move_and_hold("up", duration_ms=MOVE_DURATION_MS)
         pos = stop_and_read()
-        logger.info(f"预留后位置: {k.describe(pos)}, "
-                    f"距下俯下限 {k.down_limit_distance_deg(pos):.2f}°")
+        logger.info(
+            f"预留后位置: {k.describe(pos)}, "
+            f"距下俯下限 {k.down_limit_distance_deg(pos):.2f}°"
+        )
     room = k.down_limit_distance_deg(pos)
     if room < min_delta:
-        logger.warning(f"{PREPARE_MAX_ATTEMPTS} 次上仰后距下俯下限仍仅 "
-                       f"{room:.2f}°，down 判定可能受下限限制")
+        logger.warning(
+            f"{PREPARE_MAX_ATTEMPTS} 次上仰后距下俯下限仍仅 "
+            f"{room:.2f}°，down 判定可能受下限限制"
+        )
     return pos
 
 
-def _ensure_zoom_room(stop_and_read: Callable[[], PtzPosition],
-                      preview: PreviewPage, k: PtzKinematics,
-                      pos: PtzPosition, direction: str) -> PtzPosition:
+def _ensure_zoom_room(
+    stop_and_read: Callable[[], PtzPosition],
+    preview: PreviewPage,
+    k: PtzKinematics,
+    pos: PtzPosition,
+    direction: str,
+) -> PtzPosition:
     """变倍端点守卫：距最大/最小倍数不足最小 Z 增量时，先反向变倍让出行程。
 
     变倍原生读数 0~16384 对应 1~25x；起始已在 1x/25x 端点时，
@@ -184,53 +229,65 @@ def _ensure_zoom_room(stop_and_read: Callable[[], PtzPosition],
         room = k.zoom_headroom_raw(pos, sign)
         if room >= t.zoom_min_delta_raw:
             if attempt:
-                logger.info(f"已为 {direction} 预留行程：距端点 {room:.0f}"
-                            f"（Z 增量）")
+                logger.info(f"已为 {direction} 预留行程：距端点 {room:.0f}（Z 增量）")
             return pos
-        logger.warning(f"[{direction}] 起始 {k.zoom_factor(pos.zoom):.2f}x "
-                       f"距端点仅剩 Z 增量 {room:.0f}"
-                       f"(< {t.zoom_min_delta_raw:.0f})，"
-                       f"先执行一次 {reverse} 让出行程（非故障）")
+        logger.warning(
+            f"[{direction}] 起始 {k.zoom_factor(pos.zoom):.2f}x "
+            f"距端点仅剩 Z 增量 {room:.0f}"
+            f"(< {t.zoom_min_delta_raw:.0f})，"
+            f"先执行一次 {reverse} 让出行程（非故障）"
+        )
         preview.ptz.hold_zoom(ZOOM_HOLD_MS, out=(reverse == "zoom_out"))
         pos = stop_and_read()
         logger.info(f"预留后位置: {k.describe(pos)}")
     room = k.zoom_headroom_raw(pos, sign)
     if room < t.zoom_min_delta_raw:
-        logger.warning(f"{PREPARE_MAX_ATTEMPTS} 次反向变倍后距端点仍仅剩 "
-                       f"Z 增量 {room:.0f}，{direction} 判定可能受端点限制")
+        logger.warning(
+            f"{PREPARE_MAX_ATTEMPTS} 次反向变倍后距端点仍仅剩 "
+            f"Z 增量 {room:.0f}，{direction} 判定可能受端点限制"
+        )
     return pos
 
 
-def zoom_and_assert(ptz_api: PtzClient, preview: PreviewPage, direction: str, *,
-                    detector: StopDetector | None = None,
-                    store: PtzStore | None = None,
-                    mirror: MirrorTracker | None = None) -> None:
+def zoom_and_assert(
+    ptz_api: PtzClient,
+    preview: PreviewPage,
+    direction: str,
+    *,
+    detector: StopDetector | None = None,
+    store: PtzStore | None = None,
+    mirror: MirrorTracker | None = None,
+) -> None:
     """单个变倍方向完整链路：等停 -> 记 before -> UI 长按变倍 -> 等停 -> 倍数断言。
 
     detector/store 成对传入走新采样链路（e2e）；缺省走旧同步链路（脚本直跑）。
+    新链路在动作与等停期间登记 ACTIVE 采样（见 _action_sampling），
+    避免长按落在 IDLE 采样缝隙里被快路径误判为“已停止”。
     mirror 传入时记录方向观测（幅度达标后），供镜像归类汇总。
     """
     k = _kinematics()
     stop_and_read = _make_stop_and_read(ptz_api, detector, store)
 
-    # 1. 前置：确保云台静止并取现值（角度与变倍轴均收敛）
-    pos = stop_and_read()
+    with _action_sampling(detector, direction):
+        # 1. 前置：确保云台静止并取现值（角度与变倍轴均收敛）
+        pos = stop_and_read()
 
-    # 变倍端点守卫：起始已在 1x/25x 端点时，先反向让出行程（环境限制，非故障）
-    pos = _ensure_zoom_room(stop_and_read, preview, k, pos, direction)
+        # 变倍端点守卫：起始已在 1x/25x 端点时，先反向让出行程（环境限制，非故障）
+        pos = _ensure_zoom_room(stop_and_read, preview, k, pos, direction)
 
-    before = pos
-    logger.info(f"[{direction}] before: {k.describe(before)}")
+        before = pos
+        logger.info(f"[{direction}] before: {k.describe(before)}")
 
-    # 2. UI 长按变倍（按住“放大/缩小”按钮持续变倍）
-    preview.ptz.hold_zoom(ZOOM_HOLD_MS, out=(direction == "zoom_out"))
-    logger.debug(f"[{direction}] 动作打标: {preview.ptz.last_action}")
-    logger.info(f"[{direction}] UI 长按变倍 {ZOOM_HOLD_MS / 1000:.1f} 秒完成，"
-                "等待停止...")
+        # 2. UI 长按变倍（按住“放大/缩小”按钮持续变倍）
+        preview.ptz.hold_zoom(ZOOM_HOLD_MS, out=(direction == "zoom_out"))
+        logger.debug(f"[{direction}] 动作打标: {preview.ptz.last_action}")
+        logger.info(
+            f"[{direction}] UI 长按变倍 {ZOOM_HOLD_MS / 1000:.1f} 秒完成，等待停止..."
+        )
 
-    # 3. 等待云台停止（变倍轴参与收敛判定）后记录 after
-    after = stop_and_read()
-    logger.info(f"[{direction}] after:  {k.describe(after)}")
+        # 3. 等待云台停止（变倍轴参与收敛判定）后记录 after
+        after = stop_and_read()
+        logger.info(f"[{direction}] after:  {k.describe(after)}")
 
     # 4. 接口断言：幅度达标即通过（方向反向由 MirrorTracker 标注归类）
     try:
@@ -243,42 +300,51 @@ def zoom_and_assert(ptz_api: PtzClient, preview: PreviewPage, direction: str, *,
         raise
 
 
-def move_and_assert(ptz_api: PtzClient, preview: PreviewPage, direction: str, *,
-                    detector: StopDetector | None = None,
-                    store: PtzStore | None = None,
-                    mirror: MirrorTracker | None = None) -> None:
+def move_and_assert(
+    ptz_api: PtzClient,
+    preview: PreviewPage,
+    direction: str,
+    *,
+    detector: StopDetector | None = None,
+    store: PtzStore | None = None,
+    mirror: MirrorTracker | None = None,
+) -> None:
     """单个方向完整链路：等停 -> 记 before -> UI 转动 -> 等停 -> 记 after -> 方向断言。
 
     先等云台静止再记 before，避免上一次动作污染差值；
     up/down 方向额外走限位守卫（必要时先反向让行程）；
     断言失败时留存现场后重新抛出 AssertionError。
     detector/store 成对传入走新采样链路（e2e）；缺省走旧同步链路（脚本直跑）。
+    新链路在动作与等停期间登记 ACTIVE 采样（见 _action_sampling），
+    覆盖方向键及限位守卫里的长按动作。
     mirror 传入时记录方向观测（幅度达标后），供镜像归类汇总。
     """
     k = _kinematics()
     stop_and_read = _make_stop_and_read(ptz_api, detector, store)
 
-    # 1. 前置：确保云台静止并取现值（收敛判停参数取自 config thresholds.ptz）
-    pos = stop_and_read()
+    with _action_sampling(detector, direction):
+        # 1. 前置：确保云台静止并取现值（收敛判停参数取自 config thresholds.ptz）
+        pos = stop_and_read()
 
-    # 限位守卫：up/down 起始若逼近上仰上限/下俯下限，先反向让出行程（环境限制，非故障）
-    if direction == "up":
-        pos = _ensure_up_room(stop_and_read, preview, k, pos)
-    if direction == "down":
-        pos = _ensure_down_room(stop_and_read, preview, k, pos)
+        # 限位守卫：up/down 起始若逼近上仰上限/下俯下限，先反向让出行程（环境限制，非故障）
+        if direction == "up":
+            pos = _ensure_up_room(stop_and_read, preview, k, pos)
+        if direction == "down":
+            pos = _ensure_down_room(stop_and_read, preview, k, pos)
 
-    before = pos
-    logger.info(f"[{direction}] before: {k.describe(before)}")
+        before = pos
+        logger.info(f"[{direction}] before: {k.describe(before)}")
 
-    # 2. UI 触发转动（move_and_hold 内部自动打标 t_start/t_end）
-    preview.ptz.move_and_hold(direction, duration_ms=MOVE_DURATION_MS)
-    logger.debug(f"[{direction}] 动作打标: {preview.ptz.last_action}")
-    logger.info(f"[{direction}] UI 长按 {MOVE_DURATION_MS / 1000:.0f} 秒完成，"
-                "等待停止...")
+        # 2. UI 触发转动（move_and_hold 内部自动打标 t_start/t_end）
+        preview.ptz.move_and_hold(direction, duration_ms=MOVE_DURATION_MS)
+        logger.debug(f"[{direction}] 动作打标: {preview.ptz.last_action}")
+        logger.info(
+            f"[{direction}] UI 长按 {MOVE_DURATION_MS / 1000:.0f} 秒完成，等待停止..."
+        )
 
-    # 3. 等待云台停止后记录 after
-    after = stop_and_read()
-    logger.info(f"[{direction}] after:  {k.describe(after)}")
+        # 3. 等待云台停止后记录 after
+        after = stop_and_read()
+        logger.info(f"[{direction}] after:  {k.describe(after)}")
 
     # 4. 接口断言：幅度达标即通过（方向反向由 MirrorTracker 标注归类）
     try:
@@ -291,10 +357,15 @@ def move_and_assert(ptz_api: PtzClient, preview: PreviewPage, direction: str, *,
         raise
 
 
-def _save_evidence(preview: PreviewPage, direction: str,
-                   before: PtzPosition, after: PtzPosition,
-                   msg: str, k: PtzKinematics,
-                   store: PtzStore | None = None) -> None:
+def _save_evidence(
+    preview: PreviewPage,
+    direction: str,
+    before: PtzPosition,
+    after: PtzPosition,
+    msg: str,
+    k: PtzKinematics,
+    store: PtzStore | None = None,
+) -> None:
     """断言失败时留存现场：页面截图 + 原始/角度/打标数据 JSON（同目录归档）。
 
     证据双写：先落盘 reports/ptz_api_case/，再附加到 Allure 报告
@@ -303,26 +374,30 @@ def _save_evidence(preview: PreviewPage, direction: str,
     """
     ev = EvidenceStore(EVIDENCE_DIR)
     png_path = preview.screenshot(f"fail_{direction}", save_dir=ev.run_dir)
-    json_path = ev.save_json(f"fail_{direction}", {
-        "reason": msg,
-        "before": {"raw": asdict(before), "describe": k.describe(before)},
-        "after": {"raw": asdict(after), "describe": k.describe(after)},
-        "delta_deg": {
-            "pan": k.delta_deg(before, after, "pan"),
-            "tilt": k.delta_deg(before, after, "tilt"),
+    json_path = ev.save_json(
+        f"fail_{direction}",
+        {
+            "reason": msg,
+            "before": {"raw": asdict(before), "describe": k.describe(before)},
+            "after": {"raw": asdict(after), "describe": k.describe(after)},
+            "delta_deg": {
+                "pan": k.delta_deg(before, after, "pan"),
+                "tilt": k.delta_deg(before, after, "tilt"),
+            },
+            "zoom": {
+                "before_factor": k.zoom_factor(before.zoom),
+                "after_factor": k.zoom_factor(after.zoom),
+                "delta_raw": k.zoom_delta_raw(before, after),
+                "delta_factor": k.zoom_delta_factor(before, after),
+            },
+            "action_log": preview.ptz.action_log,
         },
-        "zoom": {
-            "before_factor": k.zoom_factor(before.zoom),
-            "after_factor": k.zoom_factor(after.zoom),
-            "delta_raw": k.zoom_delta_raw(before, after),
-            "delta_factor": k.zoom_delta_factor(before, after),
-        },
-        "action_log": preview.ptz.action_log,
-    })
+    )
     if store is not None:
         # 新链路：采样窗口整段随档（含 stale 状态与样本序号）
-        samples_path = archive_samples(ev, store, f"fail_{direction}_samples",
-                                       reason=msg)
+        samples_path = archive_samples(
+            ev, store, f"fail_{direction}_samples", reason=msg
+        )
         _attach_file(samples_path, f"fail_{direction}_samples")
     logger.error(f"[{direction}] 证据已存至 {ev.run_dir}")
     _attach_to_allure(direction, png_path, json_path)
@@ -333,8 +408,9 @@ def _attach_file(path: Path, name: str) -> None:
     try:
         import allure
 
-        allure.attach.file(str(path), name=name,
-                           attachment_type=allure.attachment_type.JSON)
+        allure.attach.file(
+            str(path), name=name, attachment_type=allure.attachment_type.JSON
+        )
     except Exception as e:  # 脚本直跑无 Allure 生命周期，静默跳过不影响留证
         logger.debug(f"跳过 Allure 附加: {e}")
 
@@ -343,10 +419,17 @@ def _attach_to_allure(direction: str, png: Path, data: Path) -> None:
     """把落盘证据附加到 Allure 报告（pytest 运行时；脚本直跑无上下文则跳过）。"""
     try:
         import allure
-        allure.attach.file(str(png), name=f"fail_{direction}_screenshot",
-                           attachment_type=allure.attachment_type.PNG)
-        allure.attach.file(str(data), name=f"fail_{direction}_data",
-                           attachment_type=allure.attachment_type.JSON)
+
+        allure.attach.file(
+            str(png),
+            name=f"fail_{direction}_screenshot",
+            attachment_type=allure.attachment_type.PNG,
+        )
+        allure.attach.file(
+            str(data),
+            name=f"fail_{direction}_data",
+            attachment_type=allure.attachment_type.JSON,
+        )
     except Exception as e:  # 无 Allure 生命周期（脚本直跑）时静默跳过，不影响留证
         logger.debug(f"[{direction}] 跳过 Allure 附加: {e}")
 
@@ -356,8 +439,10 @@ def main() -> None:
     site_host = urlparse(cfg.site.url).hostname
     api_host = urlparse(cfg.device_api.base_url).hostname
     if site_host != api_host:
-        logger.warning(f"站点 {site_host} 与接口主机 {api_host} 不一致，"
-                       "请确认是同一台球机，否则断言无意义")
+        logger.warning(
+            f"站点 {site_host} 与接口主机 {api_host} 不一致，"
+            "请确认是同一台球机，否则断言无意义"
+        )
 
     ptz_api = PtzClient.from_config()
     logger.info("启动浏览器（系统 Chrome）并登录内网站点")
