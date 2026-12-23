@@ -1,6 +1,6 @@
 """通用采样循环（单 Loop）：常驻唯一循环，按当前等级节奏采样并写入存储。
 
-设计要点（与同包 base.py::BasePoll 的区别）：
+设计要点：
   1. 单 Loop：等级切换/消费方申请从不重建循环，只改节奏；start() 幂等，
      同一 Poller 任一时刻至多一个循环在跑。
   2. 唤醒机制：IDLE(2000ms) 沉睡中申请 PRECISION(200ms) 时，经 asyncio.Event

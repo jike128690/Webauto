@@ -22,11 +22,7 @@ class StubPoller:
 
 
 class ActionSamplingTest(unittest.TestCase):
-    """动作期间登记 ACTIVE、退出回落；旧链路无 detector 时为空操作。"""
-
-    def test_no_detector_is_noop(self) -> None:
-        with _action_sampling(None, "left"):
-            pass  # 不抛异常即通过
+    """动作期间登记 ACTIVE、退出回落（异常路径也释放）。"""
 
     def test_registers_active_and_releases(self) -> None:
         stub = StubPoller()

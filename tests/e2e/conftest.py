@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """e2e fixtures：设备接口客户端 + 浏览器会话（session 级复用）。
 
 对应 cases/ptz_api_case.py::main() 的资源编排逻辑：
@@ -218,8 +217,10 @@ def ptz_api() -> PtzClient:
     site_host = urlparse(cfg.site.url).hostname
     api_host = urlparse(cfg.device_api.base_url).hostname
     if site_host != api_host:
-        logger.warning(f"站点 {site_host} 与接口主机 {api_host} 不一致，"
-                       "请确认是同一台球机，否则断言无意义")
+        logger.warning(
+            f"站点 {site_host} 与接口主机 {api_host} 不一致，"
+            "请确认是同一台球机，否则断言无意义"
+        )
     return PtzClient.from_config()
 
 
@@ -256,15 +257,15 @@ def preview() -> PreviewPage:
         page = None
         try:
             context = browser.new_context(
-                ignore_https_errors=cfg.site.ignore_https_errors)
+                ignore_https_errors=cfg.site.ignore_https_errors
+            )
             page = context.new_page()
             _ACTIVE_PAGE = page
 
             login = LoginPage(page, url=cfg.site.url, name="login")
             login.goto()
             login.wait_ready()
-            assert login.login(cfg.login.username, cfg.login.password), \
-                "登录失败，终止"
+            assert login.login(cfg.login.username, cfg.login.password), "登录失败，终止"
 
             view = PreviewPage(page, url=cfg.site.url, name="preview")
             view.open()

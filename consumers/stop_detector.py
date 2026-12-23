@@ -1,7 +1,7 @@
 """判停消费方：等缓存窗口收敛——对 devices/ptz/ptz_store 快照跑 core.ptz.is_converged。
 
-从 polls/ptz_poll.py 的判定部分 + assertions/ptz.py::assert_ptz_stopped 演进：
-  - 判定内核不变：仍是 is_converged（core/ptz/motion.py 纯函数，两版共用）；
+由旧等停判定演进（旧实现已随切流清理）：
+  - 判定内核不变：仍是 is_converged（core/ptz/motion.py 纯函数）；
   - 快路径：缓存窗口已收敛且新鲜则立即返回，消掉“重新采满 4 点”的
     固定 ~1.5 秒下限；新鲜度预算自适应 = 2×当前生效等级周期
     （IDLE 下 4000ms，PRECISION 下 400ms）；
@@ -53,7 +53,7 @@ class StopDetector:
                           else t.poll_timeout_ms / 1000)
         self.kinematics = (kinematics if kinematics is not None
                            else _kinematics_from_config())
-        # 收敛参数快照：构造时读一次 config，与 store/旧链路同源
+        # 收敛参数快照：构造时读一次 config，与 store 同源
         self.eps_deg = t.stop_eps_deg
         self.count = t.stop_count
         self.eps_raw = t.zoom_stop_eps_raw
@@ -82,7 +82,7 @@ class StopDetector:
                 f"云台 {timeout:g}s 内未停止（{self._diagnose()}）")
 
     def assert_stopped(self, timeout_s: float | None = None) -> None:
-        """断言云台已停止：超时转 AssertionError（附诊断），与旧链路同契约。"""
+        """断言云台已停止：超时转 AssertionError（附诊断）。"""
         try:
             window = self.wait_stopped(timeout_s)
         except TimeoutError as e:

@@ -34,7 +34,7 @@
 | room         | room                        | 余量、剩余空间（此处非"房间"）      | 距上仰上限/下俯下限的剩余行程                                 | `_ensure_up_room` / `_ensure_down_room` 中变量 `room` |
 | aggregate    | aggregate                   | 聚合（多个值合成一个代表值）        | 时间窗多帧指标逐字段取中位数聚合成一个                             | `aggregate()`（image_quality.py）                    |
 | roundtrip    | round trip                  | 往返（去了再回来）             | 换算 → 逆换算 → 还原校验                                 | `test_inverse_roundtrip`                           |
-| monotonic    | monotonic                   | 单调（只增不减）              | 单调时钟不受系统修改时间影响，用于超时计时                           | `time.monotonic()`（motion.py / polling/base.py）    |
+| monotonic    | monotonic                   | 单调（只增不减）              | 单调时钟不受系统修改时间影响，用于超时计时                           | `time.monotonic()`（motion.py / consumers/stop_detector.py）    |
 | inf          | infinity                    | 无穷大                   | 起始倍数 ≤0 时倍率比取无穷                                 | `math.inf`（compliance.py）                          |
 | arctan2      | arctangent of two variables | 双参数反正切（按象限求角）         | 色相是环形量，用 sin/cos 均值反算角度                         | `np.arctan2`（image_quality.py）                     |
 | deg2rad      | degree to radian            | 度 → 弧度                | 色相计算的角度单位转换                                     | `np.deg2rad`                                       |
@@ -112,7 +112,7 @@
 | scheme | scheme | 方案（URL 的协议部分） | 同源比较中的 http/https | `u.scheme`（crawl_site.py） |
 | netloc | network location | 网络位置（主机:端口部分） | 站点同源判断 | `u.netloc`（crawl_site.py） |
 | origin | origin | 源（协议+主机+端口，Web 安全概念） | 整站抓取只抓同源链接 | `is_same_site(url, origin)` |
-| query | query | ①查询（函数）：注入的采样函数 ②查询串：URL 问号后的参数 | ①`self.query` 传 `get_position` ②`parts.query` 拼 URL 指纹 | `query`（polls/ptz_poll.py）/ `parts.query` |
+| query | query | ①查询（函数）：注入的采样函数 ②查询串：URL 问号后的参数 | ①`self.query` 传 `get_position` ②`parts.query` 拼 URL 指纹 | `query`（core/polling/poller.py）/ `parts.query` |
 | RTC | Real-Time Communication | 实时通信（WebRTC） | 预览页视频播放器元素 ID | `#rtc_media_player`（preview_page.py） |
 | UA / user agent | User Agent | 用户代理（浏览器标识字符串） | 整站抓取伪装成 Chrome 浏览器 | `user_agent=`（crawl_site.py） |
 
@@ -133,7 +133,7 @@
 | Literal | literal type | 字面量类型（只允许列出的值） | 窗口类型限定为三种 | `Literal["baseline", "transition", "steady"]` |
 | Iterable / Sequence / Mapping | iterable / sequence / mapping | 可迭代对象 / 序列 / 映射 | 类型注解三件套 | `Iterable[FrameSample]` 等（frame_window.py） |
 | default_factory | default factory | 默认值工厂（惰性生成默认值） | dataclass 字段默认空字典 | `field(default_factory=dict)` |
-| factory | factory（pattern） | 工厂（模式）：按名创建对象 | 按业务名创建轮询器，具体类延迟导入 | `create_poll`（core/polling/factory.py） |
+| factory | factory（pattern） | 工厂（模式）：按名/按配置创建对象 | 按 config 构建换算关系 | `_kinematics_from_config()`（consumers/stop_detector.py） |
 | kwargs | keyword arguments | 关键字参数包 | 通用参数透传 | `**kwargs` |
 | argv | argument vector | 命令行参数列表 | CLI 参数被当作配置覆盖项读取 | `sys.argv` / `from_cli()` |
 | CLI | Command-Line Interface | 命令行界面 | 命令行覆盖配置（如 login.password=xxx） | `OmegaConf.from_cli()`（config/） |
@@ -150,10 +150,10 @@
 | buffer | buffer | 缓冲区（临时字节容器） | 帧字节累积缓冲；`bufsize=0` 关闭缓冲 | `bufsize` / `bytearray` |
 | chunk | chunk | 数据块（每次读的一段） | 每次从管道读 8192 字节 | `proc.stdout.read(8192)` |
 | stdout / stderr | standard output / standard error | 标准输出流 / 标准错误流 | ffmpeg 的两个输出管道 | `stdout=subprocess.PIPE` |
-| poll / polling | poll | 轮询（周期性反复查询） | 云台停止轮询器：check 采样 + is_converged 判定 | `BasePoll` / `PtzStoppedPoll` |
-| interval | interval | 间隔（周期） | 轮询间隔 0.5 秒 | `interval`（core/polling/base.py） |
-| deadline | deadline | 截止时刻（超时的边界） | `deadline = loop.time() + timeout` | polling/base.py |
-| async / await | asynchronous | 异步（先让出等结果）/ 等待异步结果 | 轮询的异步形态 | `async def check()` / `await` |
+| poll / polling | poll | 轮询（周期性反复查询） | 动态采样循环：按需求等级节奏采样、判定在后端消费 | `Poller` / `SamplingLevel` |
+| interval | interval | 间隔（周期） | 采样等级周期（毫秒） | `interval_ms`（core/polling/sampling_level.py） |
+| deadline | deadline | 截止时刻（超时的边界） | `deadline = time.monotonic() + timeout` | consumers/stop_detector.py |
+| async / await | asynchronous | 异步（先让出等结果）/ 等待异步结果 | 采样循环的异步形态 | `async def run()` / `await` |
 | sync | synchronous | 同步（等结果再继续） | Playwright 同步客户端（区别于 async_api） | `playwright.sync_api` |
 | to_thread | to thread | 把同步函数放到线程池执行 | 阻塞的 urllib 查询不卡事件循环 | `asyncio.to_thread(self.query)` |
 | loop | (event) loop | 事件循环（asyncio 的调度核心） | `loop.time()` 计算超时时间 | `asyncio.get_running_loop()` |
@@ -214,7 +214,7 @@
 | prepoint | preset point | 预置点（输入控件） | 预置点编号的输入框 | `PREPOINT_SEL`（#prepoint） |
 | kinematics | kinematics | 运动学（坐标与运动的数学） | 原生读数 ↔ 角度/倍数换算、环绕感知位移 | `PtzKinematics`（core/ptz/） |
 | compliance | compliance | 合规、符合度（是否满足规格） | 方向+幅度达标判定，返回结构化结果不抛异常 | `compliance.py` / `check_motion` |
-| converged | converged | 收敛（波动逐渐减小到停） | 判停条件：连续 count 次相邻采样收敛 | `is_converged` / `assert_ptz_stopped` |
+| converged | converged | 收敛（波动逐渐减小到停） | 判停条件：连续 count 次相邻采样收敛 | `is_converged` / `StopDetector.assert_stopped` |
 | main / sub stream | main / sub stream | 主码流/子码流（高清/流畅两档） | 视频工具栏切换码流 | `MAIN_STREAM_SEL` / `SUB_STREAM_SEL` |
 | elec zoom | electronic zoom | 电子放大（数字变焦） | 局部放大功能按钮 | `ELECZOOM_SEL`（#web_eleczoom） |
 | talk / voice | voice talk / intercom | 语音对讲；voice 另指声音开关 | 扩展面板对讲；工具栏声音开关（两处含义不同） | `TALK_SEL` / `VOICE_SEL`（两组件各一） |

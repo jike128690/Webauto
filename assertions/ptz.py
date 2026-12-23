@@ -1,7 +1,5 @@
 """云台断言：组合 core.ptz 判定结果与 config 阈值。"""
 
-from collections.abc import Callable
-
 from config import cfg
 from config.logger import logger
 from core.ptz import (
@@ -11,7 +9,6 @@ from core.ptz import (
     ZoomCheckResult,
     check_motion,
     check_zoom,
-    wait_until_stopped,
 )
 
 
@@ -125,22 +122,3 @@ def assert_ptz_moved(
             )
 
     raise AssertionError(f"[{direction}] 云台运动判定未达标: {result.summary()}")
-
-
-def assert_ptz_stopped(query: Callable[[], PtzPosition]) -> None:
-    """断言轮询后云台已停止（角度与变倍轴均收敛；参数取自配置）。"""
-    t = cfg.thresholds.ptz
-    k = _kinematics()
-    try:
-        samples = wait_until_stopped(
-            query,
-            interval_ms=t.poll_interval_ms,
-            timeout_ms=t.poll_timeout_ms,
-            eps_deg=t.stop_eps_deg,
-            eps_raw=t.zoom_stop_eps_raw,
-            count=t.stop_count,
-            kinematics=k,
-        )
-        logger.info(f"云台已停止（{len(samples)} 次采样收敛）")
-    except TimeoutError as e:
-        raise AssertionError(f"云台未在 {t.poll_timeout_ms}ms 内停止: {e}") from e

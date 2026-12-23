@@ -1,6 +1,6 @@
 """云台接口判定用例：登录 -> 进预览 -> UI 触发转动/变倍 -> 接口断言。
 
-链路（对应 web.md 分层；等停/取现值双路径）：
+链路（对应 web.md 分层）：
   browser    PreviewPage.ptz.move_and_hold() / hold_zoom()  UI 触发转动/变倍（自动打标）
   client     PtzClient.get_position()           接口查询云台位置（XCoord/YCoord/CZoom 纯文本）
   core       PtzKinematics 原生读数<->角度/倍数换算（0.01°/单位；pan/tilt 各为 360° 圆，
@@ -10,12 +10,13 @@
              check_zoom   变倍判定（按 Z 原生增量：增大=放大、减小=缩小，幅度阈值同为 Z 增量）
   assertions assert_ptz_moved 组合指标与 config 阈值
 
-等停/取现值双路径（move_and_assert/zoom_and_assert 的 detector/store 参数）：
-  - e2e（新采样链路）：传 StopDetector + PtzStore——等停走常驻采样的快/慢
-    路径（快路径免重采；慢路径登记 PRECISION 催生产），现值取 store.latest()；
-    动作与等停期间登记 ACTIVE(500ms) 采样（_action_sampling），避免长按落在
+等停/取现值（统一走常驻采样链路，move_and_assert/zoom_and_assert 必传
+detector/store）：
+  - 等停走 StopDetector 常驻采样快/慢路径（快路径免重采；慢路径登记
+    PRECISION 催生产），现值取 store.latest()；
+  - 动作与等停期间登记 ACTIVE(500ms) 采样（_action_sampling），避免长按落在
     IDLE 采样缝隙里被快路径误判为“已停止”；
-  - 脚本直跑（旧同步链路，缺省）：assert_ptz_stopped + get_position 原样保留。
+  - 脚本直跑与 e2e 均经 PtzPoller 专线程常驻采样。
 
 判定哲学（镜像容忍）：过/不过只看**幅度**（|Δ| >= 阈值）；方向与预期
 相反不判错——标注为镜像（left/right 整对反=左右镜像、up/down 整对反=
@@ -37,7 +38,7 @@ e2e 经 reporting 登记后由 conftest 统一附加到 Allure；
 
 import sys
 from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager
 from dataclasses import asdict
 from pathlib import Path
 from urllib.parse import urlparse
@@ -46,7 +47,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from playwright.sync_api import sync_playwright
 
-from assertions.ptz import assert_ptz_moved, assert_ptz_stopped
+from assertions.ptz import assert_ptz_moved
 from browser.login.login_page import LoginPage
 from browser.preview.preview_page import PreviewPage
 from client.base_client import TransportError
@@ -57,7 +58,7 @@ from consumers import StopDetector, archive_samples
 from core.polling import SamplingLevel
 from core.ptz import MirrorTracker, PtzKinematics, PtzPosition
 from core.vision.evidence import EvidenceStore
-from devices.ptz import PtzStore
+from devices.ptz import PtzPoller, PtzStore
 from reporting import evidence_dir, record_artifact, step
 
 MOVE_DURATION_MS = 3000  # 每个方向 UI 长按时长（毫秒）
@@ -86,39 +87,26 @@ def _kinematics() -> PtzKinematics:
 
 
 def _make_stop_and_read(
-    ptz_api: PtzClient,
-    detector: StopDetector | None = None,
-    store: PtzStore | None = None,
+    detector: StopDetector,
+    store: PtzStore,
 ) -> Callable[[], PtzPosition]:
-    """构建“等停并取现值”操作：e2e 传 detector/store 走新采样链路。
+    """构建“等停并取现值”操作：等停走 StopDetector 快/慢路径，现值取 store.latest()。
 
-    - 新链路：等停走 StopDetector 快/慢路径，现值取 store.latest()
-      （不带年龄预算——assert_stopped 刚确认窗口收敛且新鲜；
-      stale/空则 StaleSampleError 直接上抛，由调用方面对）；
-    - 旧同步链路（脚本直跑，缺省）：assert_ptz_stopped + get_position。
+    assert_stopped 刚确认窗口收敛且新鲜，latest() 不再校验年龄预算；
+    stale/空则 StaleSampleError 直接上抛，由调用方面对。
     """
-    if (detector is None) != (store is None):
-        raise ValueError("detector 与 store 必须成对传入（新链路）或不传（旧链路）")
 
-    if detector is not None:
+    def read_via_poller() -> PtzPosition:
+        detector.assert_stopped()
+        return store.latest().position
 
-        def read_via_poller() -> PtzPosition:
-            detector.assert_stopped()
-            return store.latest().position
-
-        return read_via_poller
-
-    def read_directly() -> PtzPosition:
-        assert_ptz_stopped(ptz_api.get_position)
-        return ptz_api.get_position()
-
-    return read_directly
+    return read_via_poller
 
 
 def _action_sampling(
-    detector: StopDetector | None, direction: str
+    detector: StopDetector, direction: str
 ) -> AbstractContextManager:
-    """UI 动作期间登记 ACTIVE 采样（旧同步链路无 manager 时为空操作）。
+    """UI 动作期间登记 ACTIVE 采样。
 
     长按动作（2~3 秒）期间若 poller 仍停在 IDLE(2000ms) 档，动作可能整个
     落在两拍采样之间：判停快路径会把动作前的静止窗口当成“已停止”，
@@ -126,8 +114,6 @@ def _action_sampling(
     快路径新鲜度预算也收紧为 2×500=1000ms；慢路径的 PRECISION(200ms)
     仍优先于 ACTIVE（fastest_level 取最快）。
     """
-    if detector is None:
-        return nullcontext()
     return detector.manager.sampling_at(
         SamplingLevel.ACTIVE, purpose=f"{direction}动作"
     )
@@ -257,19 +243,19 @@ def zoom_and_assert(
     preview: PreviewPage,
     direction: str,
     *,
-    detector: StopDetector | None = None,
-    store: PtzStore | None = None,
+    detector: StopDetector,
+    store: PtzStore,
     mirror: MirrorTracker | None = None,
 ) -> None:
     """单个变倍方向完整链路：等停 -> 记 before -> UI 长按变倍 -> 等停 -> 倍数断言。
 
-    detector/store 成对传入走新采样链路（e2e）；缺省走旧同步链路（脚本直跑）。
-    新链路在动作与等停期间登记 ACTIVE 采样（见 _action_sampling），
+    detector/store 必传（常驻采样链路）：等停走 StopDetector 快/慢路径，现值取 store；
+    动作与等停期间登记 ACTIVE 采样（见 _action_sampling），
     避免长按落在 IDLE 采样缝隙里被快路径误判为“已停止”。
     mirror 传入时记录方向观测（幅度达标后），供镜像归类汇总。
     """
     k = _kinematics()
-    stop_and_read = _make_stop_and_read(ptz_api, detector, store)
+    stop_and_read = _make_stop_and_read(detector, store)
 
     with _action_sampling(detector, direction):
         # 1. 前置：确保云台静止并取现值（角度与变倍轴均收敛）
@@ -313,8 +299,8 @@ def move_and_assert(
     preview: PreviewPage,
     direction: str,
     *,
-    detector: StopDetector | None = None,
-    store: PtzStore | None = None,
+    detector: StopDetector,
+    store: PtzStore,
     mirror: MirrorTracker | None = None,
 ) -> None:
     """单个方向完整链路：等停 -> 记 before -> UI 转动 -> 等停 -> 记 after -> 方向断言。
@@ -322,13 +308,13 @@ def move_and_assert(
     先等云台静止再记 before，避免上一次动作污染差值；
     up/down 方向额外走限位守卫（必要时先反向让行程）；
     断言失败时留存现场后重新抛出 AssertionError。
-    detector/store 成对传入走新采样链路（e2e）；缺省走旧同步链路（脚本直跑）。
-    新链路在动作与等停期间登记 ACTIVE 采样（见 _action_sampling），
+    detector/store 必传（常驻采样链路）：等停走 StopDetector 快/慢路径，现值取 store；
+    动作与等停期间登记 ACTIVE 采样（见 _action_sampling），
     覆盖方向键及限位守卫里的长按动作。
     mirror 传入时记录方向观测（幅度达标后），供镜像归类汇总。
     """
     k = _kinematics()
-    stop_and_read = _make_stop_and_read(ptz_api, detector, store)
+    stop_and_read = _make_stop_and_read(detector, store)
 
     with _action_sampling(detector, direction):
         # 1. 前置：确保云台静止并取现值（收敛判停参数取自 config thresholds.ptz）
@@ -378,14 +364,14 @@ def _save_evidence(
     after: PtzPosition,
     msg: str,
     k: PtzKinematics,
-    store: PtzStore | None = None,
+    store: PtzStore,
 ) -> None:
     """断言失败时留存现场：页面截图 + 原始/角度/打标数据 JSON（同目录归档）。
 
     证据先落盘，再登记给 conftest 附加到 Allure：
     e2e 经 pytest 运行时由 tests/e2e/conftest.py 统一附加；
     脚本直跑无收集器时仅落盘（证据目录按 run_id 隔离）。
-    新链路（store 非空）追加整段采样窗口归档（序号/时间戳/stale 随档）。
+    追加整段采样窗口归档（序号/时间戳/stale 随档）。
     """
     ev = EvidenceStore(evidence_dir(EVIDENCE_DIR))
     png_path = preview.screenshot(f"fail_{direction}", save_dir=ev.run_dir)
@@ -414,16 +400,15 @@ def _save_evidence(
     record_artifact(
         json_path, name=f"fail_{direction}_data", mime="application/json"
     )
-    if store is not None:
-        # 新链路：采样窗口整段随档（含 stale 状态与样本序号）
-        samples_path = archive_samples(
-            ev, store, f"fail_{direction}_samples", reason=msg
-        )
-        record_artifact(
-            samples_path,
-            name=f"fail_{direction}_samples",
-            mime="application/json",
-        )
+    # 采样窗口整段随档（含 stale 状态与样本序号）
+    samples_path = archive_samples(
+        ev, store, f"fail_{direction}_samples", reason=msg
+    )
+    record_artifact(
+        samples_path,
+        name=f"fail_{direction}_samples",
+        mime="application/json",
+    )
     logger.error(f"[{direction}] 证据已存至 {ev.run_dir}")
 
 
@@ -438,46 +423,53 @@ def main() -> None:
         )
 
     ptz_api = PtzClient.from_config()
-    logger.info("启动浏览器（系统 Chrome）并登录内网站点")
-    with sync_playwright() as p:
-        browser = p.chromium.launch(channel="chrome", headless=cfg.site.headless)
-        context = browser.new_context(ignore_https_errors=cfg.site.ignore_https_errors)
-        page = context.new_page()
+    # 统一走常驻采样链路：专线程常驻 PtzPoller（脚本直跑与 e2e 一致）
+    with PtzPoller(query=ptz_api.get_position) as ptz_sampler:
+        detector = StopDetector(ptz_sampler.store, ptz_sampler.manager)
+        logger.info("启动浏览器（系统 Chrome）并登录内网站点")
+        with sync_playwright() as p:
+            browser = p.chromium.launch(channel="chrome", headless=cfg.site.headless)
+            context = browser.new_context(ignore_https_errors=cfg.site.ignore_https_errors)
+            page = context.new_page()
 
-        login = LoginPage(page, url=cfg.site.url, name="login")
-        login.goto()
-        login.wait_ready()
-        if not login.login(cfg.login.username, cfg.login.password):
-            logger.error("登录失败，终止")
+            login = LoginPage(page, url=cfg.site.url, name="login")
+            login.goto()
+            login.wait_ready()
+            if not login.login(cfg.login.username, cfg.login.password):
+                logger.error("登录失败，终止")
+                browser.close()
+                return
+            logger.success("登录成功")
+
+            preview = PreviewPage(page, url=cfg.site.url, name="preview")
+            preview.open()
+            logger.info("进入实时预览视图，开始接口判定")
+
+            # 固定速度到标定基准（阈值按 速度8 × 3秒 长按的实测偏移标定）
+            preview.speed.set(MOVE_SPEED)
+            logger.info(f"云台速度固定为 {MOVE_SPEED}（标定基准）")
+
+            failed: list[str] = []
+            transport_err: TransportError | None = None
+            mirror = MirrorTracker()
+            runners = [(d, move_and_assert) for d in DIRECTIONS]
+            runners += [(d, zoom_and_assert) for d in ZOOM_DIRECTIONS]
+            for direction, runner in runners:
+                try:
+                    runner(
+                        ptz_api, preview, direction,
+                        detector=detector, store=ptz_sampler.store,
+                        mirror=mirror,
+                    )
+                except AssertionError as e:
+                    failed.append(direction)
+                    logger.error(f"[{direction}] 用例失败: {e}")
+                except TransportError as e:
+                    transport_err = e
+                    logger.error(f"设备接口异常，终止: {e}")
+                    break
+
             browser.close()
-            return
-        logger.success("登录成功")
-
-        preview = PreviewPage(page, url=cfg.site.url, name="preview")
-        preview.open()
-        logger.info("进入实时预览视图，开始接口判定")
-
-        # 固定速度到标定基准（阈值按 速度8 × 3秒 长按的实测偏移标定）
-        preview.speed.set(MOVE_SPEED)
-        logger.info(f"云台速度固定为 {MOVE_SPEED}（标定基准）")
-
-        failed: list[str] = []
-        transport_err: TransportError | None = None
-        mirror = MirrorTracker()
-        runners = [(d, move_and_assert) for d in DIRECTIONS]
-        runners += [(d, zoom_and_assert) for d in ZOOM_DIRECTIONS]
-        for direction, runner in runners:
-            try:
-                runner(ptz_api, preview, direction, mirror=mirror)
-            except AssertionError as e:
-                failed.append(direction)
-                logger.error(f"[{direction}] 用例失败: {e}")
-            except TransportError as e:
-                transport_err = e
-                logger.error(f"设备接口异常，终止: {e}")
-                break
-
-        browser.close()
 
     # 镜像归类：成对反向仅标注；单边反向（不成对、无法归类）判失败
     if transport_err is None:

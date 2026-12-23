@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """球机云台接口客户端：位置查询/设置（纯文本响应，字段别名自动识别）。
 
 查询接口（CGI，user/pwd 拼在 URL 上做唯一鉴权）：
@@ -33,14 +32,16 @@ from .base_client import BaseClient, TransportError
 
 # 响应字段别名 -> 标准字段（键统一小写匹配）
 _FIELD_ALIASES = {
-    "p": "pan", "xcoord": "pan",
-    "t": "tilt", "ycoord": "tilt",
-    "z": "zoom", "czoom": "zoom",
+    "p": "pan",
+    "xcoord": "pan",
+    "t": "tilt",
+    "ycoord": "tilt",
+    "z": "zoom",
+    "czoom": "zoom",
 }
 
 # 键值对：XCoord=2471 / P=12.3 / CZoom=+3（容忍空白/正负号/小数/未知字段）
-_PAIR_RE = re.compile(
-    r"\b(?P<key>[A-Za-z_]\w*)\s*=\s*(?P<val>[+-]?\d+(?:\.\d+)?)")
+_PAIR_RE = re.compile(r"\b(?P<key>[A-Za-z_]\w*)\s*=\s*(?P<val>[+-]?\d+(?:\.\d+)?)")
 
 
 class PtzClient(BaseClient):
@@ -64,18 +65,22 @@ class PtzClient(BaseClient):
         其他响应视为接口异常（TransportError 附原文，便于区分
         “接口没通”与“设备拒绝/格式变了”）。
         注意：指令下发后云台异步移动到位，验证最终位置前先等停
-        （core.ptz.wait_until_stopped / assertions.assert_ptz_stopped）。
+        （devices.ptz.PtzPoller + consumers.StopDetector）。
         """
-        text = self.get_text(self.POSITION_PATH, params={
-            "action": "set",
-            "XCoord": int(round(pos.pan)),
-            "YCoord": int(round(pos.tilt)),
-            "CZoom": int(round(pos.zoom)),
-        })
+        text = self.get_text(
+            self.POSITION_PATH,
+            params={
+                "action": "set",
+                "XCoord": int(round(pos.pan)),
+                "YCoord": int(round(pos.tilt)),
+                "CZoom": int(round(pos.zoom)),
+            },
+        )
         if text.strip().upper() != "OK":
             raise TransportError(
                 f"设置位置响应非 OK: {text!r}（目标 XCoord={pos.pan:.0f} "
-                f"YCoord={pos.tilt:.0f} CZoom={pos.zoom:.0f}）")
+                f"YCoord={pos.tilt:.0f} CZoom={pos.zoom:.0f}）"
+            )
 
     def _parse_position(self, text: str) -> PtzPosition:
         """把纯文本位置响应解析为 PtzPosition（字段别名自动识别）。
@@ -91,8 +96,11 @@ class PtzClient(BaseClient):
         missing = [k for k in ("pan", "tilt", "zoom") if k not in fields]
         if missing:
             raise TransportError(
-                f"位置响应缺字段 {missing}，已识别 {sorted(fields)}，"
-                f"实际响应: {text!r}")
-        return PtzPosition(pan=fields["pan"], tilt=fields["tilt"],
-                           zoom=fields["zoom"],
-                           timestamp_ms=time.time() * 1000)
+                f"位置响应缺字段 {missing}，已识别 {sorted(fields)}，实际响应: {text!r}"
+            )
+        return PtzPosition(
+            pan=fields["pan"],
+            tilt=fields["tilt"],
+            zoom=fields["zoom"],
+            timestamp_ms=time.time() * 1000,
+        )

@@ -9,7 +9,7 @@ from .compliance import (
 )
 from .kinematics import PAN, TILT, ZOOM, PtzKinematics
 from .mirror import MirrorTracker
-from .motion import is_converged, wait_until_stopped
+from .motion import is_converged
 from .position import PtzPosition
 
 __all__ = [
@@ -25,5 +25,4 @@ __all__ = [
     "check_zoom",
     "is_converged",
     "is_zoomed_in",
-    "wait_until_stopped",
 ]
