@@ -16,11 +16,16 @@ from .base import Frame, FrameSource
 
 
 class ScreenshotFrameSource(FrameSource):
-    """Playwright 页面截图帧源：一次 capture() = 一张整页截图。"""
+    """Playwright 页面截图帧源：一次 capture() = 一张截图。
 
-    def __init__(self, page: Page):
-        """page=已进入目标视图的 Playwright 页面。"""
+    默认截整页；传入 selector 时只截目标元素（例如预览视频元素）。
+    注意：Playwright Page 必须在创建它的线程中使用，本帧源不自行创建后台线程。
+    """
+
+    def __init__(self, page: Page, *, selector: str | None = None):
+        """page=已进入目标视图的 Playwright 页面；selector=可选截图元素。"""
         self.page = page
+        self.selector = selector
 
     def start(self) -> None:
         """截图模式无需初始化采集资源。"""
@@ -30,7 +35,10 @@ class ScreenshotFrameSource(FrameSource):
 
     def capture(self) -> Frame:
         """采集一帧：整页截图并解码为 BGR 图像。"""
-        png = self.page.screenshot()
+        if self.selector:
+            png = self.page.locator(self.selector).screenshot()
+        else:
+            png = self.page.screenshot()
         timestamp_ms = time.time() * 1000
         image = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
         if image is None:
