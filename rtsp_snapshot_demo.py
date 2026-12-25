@@ -6,7 +6,7 @@
 用法:
     python rtsp_snapshot_demo.py                      # 默认截 rtsp://192.168.3.109:554/12
     python rtsp_snapshot_demo.py <url>                # 指定任意流地址(rtsp/http-flv/file 均可)
-    python rtsp_snapshot_demo.py <url> -o a.jpg       # 指定输出文件名
+    python rtsp_snapshot_demo.py <url> -o a.jpg       # 指定输出文件名（默认 reports/snapshots/）
     python rtsp_snapshot_demo.py --test-pattern       # 离线自检: 用内置测试信号源出图
 """
 
@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 from datetime import datetime
+from pathlib import Path
 
 # Windows 控制台默认 GBK，emoji 会触发 UnicodeEncodeError；统一改成 UTF-8 输出
 for _stream in (sys.stdout, sys.stderr):
@@ -23,6 +24,8 @@ for _stream in (sys.stdout, sys.stderr):
         _stream.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, ValueError):
         pass
+
+from reporting.outputs import snapshot_dir
 
 FFMPEG_FALLBACKS = (
     r"D:\Apps\ffmpeg\bin\ffmpeg.exe",
@@ -143,7 +146,11 @@ def main():
         print("   已检查: PATH、" + "、".join(FFMPEG_FALLBACKS))
         return 1
 
-    out_path = args.out or f"snapshot_{datetime.now():%Y%m%d_%H%M%S}.jpg"
+    if args.out:
+        out_path = Path(args.out)
+    else:
+        out_path = snapshot_dir() / f"snapshot_{datetime.now():%Y%m%d_%H%M%S}.jpg"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
 
     if args.test_pattern:
         stream_url = "testsrc2=size=1280x720:rate=25"

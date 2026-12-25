@@ -1,10 +1,10 @@
-# -*- coding: utf-8 -*-
 """统一测试入口：pytest -> Allure 结果 -> HTML 报告 -> 可选打开报告。
 
 产物布局（按时间戳隔离）：
   reports/allure/<run_id>/results/   --alluredir 原始结果
   reports/allure/<run_id>/html/      allure generate 静态报告
   reports/allure/<run_id>/evidence/  本次运行失败证据
+  logs/runs/<run_id>.log             本次运行完整日志（runner 与 pytest 子进程同写）
   reports/allure/history.jsonl       跨运行趋势历史（由 allurerc.json 指定）
   reports/allure/last_run.txt        最近一次 run_id
 
@@ -30,14 +30,15 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from config.logger import logger
+from config.logger import RUN_LOG_ENV, enable_run_log, logger, run_log_dir
+from reporting.outputs import allure_root
 from reporting.run_context import (
     ALLURE_PACKAGE,
     EVIDENCE_DIR_ENV,
     RUN_ID_ENV,
 )
 
-ALLURE_ROOT = PROJECT_ROOT / "reports" / "allure"
+ALLURE_ROOT = allure_root()
 ALLURERC = PROJECT_ROOT / "allurerc.json"
 _RUN_DIR_RE = re.compile(r"^\d{8}_\d{6}_(e2e|unit|all)(_\d+)?$")
 
@@ -65,7 +66,7 @@ def _npx() -> str:
 
 
 def _prune_runs(keep: int) -> None:
-    """只保留最近 keep 次时间戳 run 目录（不触碰 history/last_run 等文件）。"""
+    """只保留最近 keep 次 run 目录与 run 日志（不触碰 history/last_run 等文件）。"""
     if keep <= 0 or not ALLURE_ROOT.exists():
         return
     runs = sorted(
@@ -79,6 +80,10 @@ def _prune_runs(keep: int) -> None:
     for old in runs[:-keep]:
         shutil.rmtree(old, ignore_errors=True)
         logger.debug(f"清理旧 run: {old.name}")
+    run_logs = sorted(run_log_dir().glob("*.log"), key=lambda path: path.name)
+    for old in run_logs[:-keep]:
+        old.unlink(missing_ok=True)
+        logger.debug(f"清理旧 run 日志: {old.name}")
 
 
 def _run_pytest(
@@ -177,12 +182,13 @@ def main() -> int:
     env = os.environ.copy()
     env[RUN_ID_ENV] = run_id
     env[EVIDENCE_DIR_ENV] = str(evidence_path)
+    run_log_path = run_log_dir() / f"{run_id}.log"
+    env[RUN_LOG_ENV] = str(run_log_path)  # pytest 子进程按此追加 run 级日志
+    enable_run_log(run_log_path)  # runner 进程自身的日志同写一份
     env.setdefault("PYTHONIOENCODING", "utf-8")
 
     logger.info(f"run_id={run_id}，suite={args.suite}，产物目录={run_dir}")
-    pytest_rc = _run_pytest(
-        _SUITE_TARGETS[args.suite], results_dir, env, extra
-    )
+    pytest_rc = _run_pytest(_SUITE_TARGETS[args.suite], results_dir, env, extra)
     logger.info(f"pytest 退出码: {pytest_rc}")
 
     report_rc = 0

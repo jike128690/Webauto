@@ -10,6 +10,7 @@ from pathlib import Path
 from playwright.sync_api import Page, TimeoutError as PlaywrightTimeoutError
 
 from config import cfg
+from reporting.outputs import debug_dir
 from .page_actions import PageActions, _log_methods
 
 
@@ -18,7 +19,7 @@ class BasePage(PageActions):
     """页面类基类，子类可覆盖类常量。"""
 
     BASE_URL = cfg.site.url
-    SAVE_DIR = Path(__file__).resolve().parents[1] / "reports"
+    SAVE_DIR = debug_dir()
     PAGE_TIMEOUT_MS = cfg.timing.page_timeout_ms
     WAIT_FALLBACK_MS = cfg.timing.wait_fallback_ms
 

@@ -4,6 +4,7 @@ import cv2
 import numpy as np
 
 from devices.web_preview import WebPreviewPoller
+from devices.web_preview import PreviewFrameHealth, PreviewFrameStaleError, PreviewFrameStore
 from media.base import Frame, FrameSource
 
 
@@ -31,6 +32,7 @@ def test_preview_poller_accepts_consecutive_valid_frames():
     poller = WebPreviewPoller(
         source=SequenceSource([_png_image(), _png_image(100)]),
         interval_ms=1,
+        store=PreviewFrameStore(keep_frames=2),
     )
     result = poller.wait_until_ready(timeout_ms=100, consecutive=2)
     assert result.ok
@@ -60,3 +62,42 @@ def test_preview_poller_timeout_contains_last_reason():
         assert "疑似黑屏" in str(exc)
     else:
         raise AssertionError("expected TimeoutError")
+
+
+def test_preview_frame_store_defaults_to_latest_only():
+    store = PreviewFrameStore()
+    store.append(PreviewFrameHealth(time.time() * 1000 - 100, True, "画面有效"))
+    store.append(PreviewFrameHealth(time.time() * 1000, True, "画面有效"))
+    assert len(store.snapshot()) == 1
+
+
+def test_preview_frame_store_keeps_configured_history():
+    store = PreviewFrameStore(keep_frames=2)
+    for _ in range(3):
+        store.append(PreviewFrameHealth(time.time() * 1000, True, "画面有效"))
+    assert len(store.snapshot()) == 2
+
+
+def test_preview_frame_store_freshness_checks_age_and_stale():
+    store = PreviewFrameStore()
+    store.append(PreviewFrameHealth(time.time() * 1000 - 100, True, "画面有效"))
+    assert store.is_fresh(1000)
+    assert not store.is_fresh(0)
+    try:
+        store.latest(max_age_ms=0)
+    except PreviewFrameStaleError as exc:
+        assert "最新截图已" in str(exc)
+    else:
+        raise AssertionError("expected stale error for expired frame")
+    store.mark_stale("截图采集失败")
+    assert not store.is_fresh(1000)
+
+
+def test_preview_frame_store_rejects_negative_max_age():
+    store = PreviewFrameStore()
+    try:
+        store.is_fresh(-1)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("expected ValueError")

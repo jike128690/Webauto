@@ -59,7 +59,7 @@ from core.polling import SamplingLevel
 from core.ptz import MirrorTracker, PtzKinematics, PtzPosition
 from core.vision.evidence import EvidenceStore
 from devices.ptz import PtzPoller, PtzStore
-from reporting import evidence_dir, record_artifact, step
+from reporting import case_evidence_root, evidence_dir, record_artifact, step
 
 MOVE_DURATION_MS = 3000  # 每个方向 UI 长按时长（毫秒）
 MOVE_SPEED = 8  # 标定速度：阈值按此速度标定，改动需同步 thresholds.ptz
@@ -67,8 +67,7 @@ PREPARE_MAX_ATTEMPTS = 3  # 上仰上限/变倍端点守卫：最多让行程次
 DIRECTIONS = ("left", "right", "up", "down")  # 依次验证的方向
 ZOOM_HOLD_MS = 2000  # 每个变倍方向 UI 长按时长（毫秒）
 ZOOM_DIRECTIONS = ("zoom_out", "zoom_in")  # 依次验证的变倍方向（先缩小再放大）
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-EVIDENCE_DIR = PROJECT_ROOT / "reports" / "ptz_api_case"
+EVIDENCE_DIR = case_evidence_root("ptz_api_case")
 
 
 def _kinematics() -> PtzKinematics:

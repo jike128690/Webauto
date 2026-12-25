@@ -28,9 +28,13 @@ from config.logger import logger
 from consumers import StopDetector
 from core.ptz import MirrorTracker
 from devices.ptz import PtzPoller
-from reporting import clear_artifacts, evidence_dir, record_artifact, take_artifacts
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+from reporting import (
+    case_evidence_root,
+    clear_artifacts,
+    evidence_dir,
+    record_artifact,
+    take_artifacts,
+)
 _ACTIVE_PAGE = None
 _LOG_LINES: list[str] = []
 _LOG_SINK_ID: int | None = None
@@ -90,7 +94,7 @@ def _fallback_screenshot(item, phase: str) -> Path | None:
     if page is None:
         return None
     try:
-        out_dir = evidence_dir(PROJECT_ROOT / "reports" / "ptz_api_case")
+        out_dir = evidence_dir(case_evidence_root("ptz_api_case"))
         out_dir.mkdir(parents=True, exist_ok=True)
         path = out_dir / f"fail_{phase}_{_safe_name(item.nodeid)}.png"
         page.screenshot(path=str(path), full_page=True)
@@ -103,7 +107,7 @@ def _fallback_screenshot(item, phase: str) -> Path | None:
 def _capture_setup_failure(page, exc: Exception) -> None:
     """preview 夹具 setup 失败时先截图留证再关闭浏览器。"""
     try:
-        out_dir = evidence_dir(PROJECT_ROOT / "reports" / "ptz_api_case")
+        out_dir = evidence_dir(case_evidence_root("ptz_api_case"))
         out_dir.mkdir(parents=True, exist_ok=True)
         png = out_dir / "fail_setup_screenshot.png"
         page.screenshot(path=str(png), full_page=True)

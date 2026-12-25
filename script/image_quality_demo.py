@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """画质指标验证 demo：RTSP 抓帧 -> ROI 指标 -> 合成变化自检 -> 证据留存。
 
 真实用例流程（本脚本用合成变形演示指标链路，不真的改相机设置）：
@@ -34,10 +33,16 @@ for _stream in (sys.stdout, sys.stderr):
 
 from core.vision.evidence import EvidenceStore
 from core.vision.frame_window import FrameSample
-from core.vision.image_quality import (QualityThresholds, aggregate,
-                                       detect_changes, measure, metrics_delta)
+from core.vision.image_quality import (
+    QualityThresholds,
+    aggregate,
+    detect_changes,
+    measure,
+    metrics_delta,
+)
 from core.vision.roi_metrics import Roi
 from media.rtsp_source import RtspFrameSource
+from reporting.outputs import tool_dir
 
 DEFAULT_URL = "rtsp://192.168.3.109:554/12"
 
@@ -49,6 +54,7 @@ def load_roi() -> Roi | None:
     sys.argv = [sys.argv[0]]
     try:
         from config import cfg
+
         data = dict(cfg.roi.center)
         return Roi(**{k: float(v) for k, v in data.items()})
     except (ImportError, AttributeError, KeyError, TypeError, ValueError):
@@ -61,7 +67,9 @@ def capture_frames(source: RtspFrameSource, count: int) -> list:
     for index in range(count):
         frame = source.capture()
         height, width = frame.image.shape[:2]
-        print(f"  采集 {index + 1}/{count}: {width}×{height} @ {frame.timestamp_ms:.0f}")
+        print(
+            f"  采集 {index + 1}/{count}: {width}×{height} @ {frame.timestamp_ms:.0f}"
+        )
         frames.append(frame)
     return frames
 
@@ -107,8 +115,12 @@ VARIANTS = [
 ]
 
 
-def run_synthetic_selfcheck(base_image: np.ndarray, roi: Roi | None,
-                            base_metrics, thresholds: QualityThresholds | None = None) -> int:
+def run_synthetic_selfcheck(
+    base_image: np.ndarray,
+    roi: Roi | None,
+    base_metrics,
+    thresholds: QualityThresholds | None = None,
+) -> int:
     """在真实抓到的帧上合成变化，验证“指标 + 阈值”能否检出对应方向的变化。"""
     limits = thresholds or QualityThresholds()
     failures = 0
@@ -119,51 +131,55 @@ def run_synthetic_selfcheck(base_image: np.ndarray, roi: Roi | None,
         passed = flags[expected]
         others = [name for name, hit in flags.items() if hit and name != expected]
         print(f"  [{'✅' if passed else '❌'}] {label}")
-        print(f"       期望 {expected}: Δ={getattr(delta, expected):+.2f}"
-              f" / 阈值 {getattr(limits, expected)}")
+        print(
+            f"       期望 {expected}: Δ={getattr(delta, expected):+.2f}"
+            f" / 阈值 {getattr(limits, expected)}"
+        )
         if others:
-            print(f"       顺带触发: {', '.join(others)}（合成副作用，真实用例以主指标为准）")
+            print(
+                f"       顺带触发: {', '.join(others)}（合成副作用，真实用例以主指标为准）"
+            )
         if not passed:
             failures += 1
-    print(f"  自检结果: {'全部检出 ✅' if failures == 0 else f'{failures} 项未检出 ❌'}")
+    print(
+        f"  自检结果: {'全部检出 ✅' if failures == 0 else f'{failures} 项未检出 ❌'}"
+    )
     return failures
 
 
-def save_evidence(frames, per_frame, baseline, roi: Roi | None,
-                  roi_label: str) -> Path | None:
-    """证据留存：关键帧 + ROI 标注 + 指标 JSON。
-
-    reports/ 是平台约定目录；若当前进程对 reports/ 无写权限（例如受限沙箱下
-    已存在的子目录未继承写权限），自动退到工作区里新建的 evidence/，不影响指标。
-    """
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    for base in (ROOT / "reports" / "image_quality_demo",
-                 ROOT / "evidence" / "image_quality_demo"):
-        run_dir = base / timestamp
-        try:
-            store = EvidenceStore(run_dir)
-            middle = frames[len(frames) // 2]
-            store.save_frame(FrameSample(timestamp_ms=middle.timestamp_ms,
-                                         image=middle.image), "baseline_frame")
-            if roi is not None:
-                store.save_roi_annotated(middle.image, roi, "baseline_roi")
-            store.save_json("baseline_metrics", {
-                "roi": roi_label,
-                "aggregate": asdict(baseline),
-                "per_frame": [asdict(item) for item in per_frame],
-            })
-            return run_dir
-        except OSError as exc:
-            print(f"  （{base} 不可写，换下一个位置：{exc.__class__.__name__}）")
-    return None
+def save_evidence(
+    frames, per_frame, baseline, roi: Roi | None, roi_label: str
+) -> Path:
+    """证据留存：关键帧 + ROI 标注 + 指标 JSON（统一出口 reports/image_quality_demo/）。"""
+    run_dir = tool_dir("image_quality_demo") / datetime.now().strftime("%Y%m%d_%H%M%S")
+    store = EvidenceStore(run_dir)
+    middle = frames[len(frames) // 2]
+    store.save_frame(
+        FrameSample(timestamp_ms=middle.timestamp_ms, image=middle.image),
+        "baseline_frame",
+    )
+    if roi is not None:
+        store.save_roi_annotated(middle.image, roi, "baseline_roi")
+    store.save_json(
+        "baseline_metrics",
+        {
+            "roi": roi_label,
+            "aggregate": asdict(baseline),
+            "per_frame": [asdict(item) for item in per_frame],
+        },
+    )
+    return run_dir
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="RTSP 抓帧 + 画质指标验证 demo")
-    parser.add_argument("--url", default=os.environ.get("RTSP_URL", DEFAULT_URL),
-                        help="RTSP 流地址")
+    parser.add_argument(
+        "--url", default=os.environ.get("RTSP_URL", DEFAULT_URL), help="RTSP 流地址"
+    )
     parser.add_argument("--fps", type=float, default=4.0, help="重采样帧率")
-    parser.add_argument("--frames", type=int, default=6, help="抓取帧数（模拟一个时间窗）")
+    parser.add_argument(
+        "--frames", type=int, default=6, help="抓取帧数（模拟一个时间窗）"
+    )
     args = parser.parse_args()
 
     print(f"RTSP: {args.url}  (fps={args.fps:g}, 抓 {args.frames} 帧)")
@@ -188,30 +204,37 @@ def main() -> int:
     baseline = aggregate(per_frame)
 
     print(f"\n基线指标（{len(frames)} 帧中位数，{roi_label}）:")
-    print(f"  亮度均值 {baseline.brightness:6.1f} | 亮度中位 {baseline.brightness_median:6.1f}")
+    print(
+        f"  亮度均值 {baseline.brightness:6.1f} | 亮度中位 {baseline.brightness_median:6.1f}"
+    )
     print(f"  对比度   {baseline.contrast:6.1f} | 饱和度   {baseline.saturation:6.1f}")
-    print(f"  色相     {baseline.hue_deg:6.1f}° | 锐度(Laplacian方差) {baseline.sharpness:8.1f}")
+    print(
+        f"  色相     {baseline.hue_deg:6.1f}° | 锐度(Laplacian方差) {baseline.sharpness:8.1f}"
+    )
     print(f"  色彩丰富度 {baseline.colorfulness:6.2f}")
     brightness_series = [item.brightness for item in per_frame]
-    print(f"  逐帧亮度范围 {min(brightness_series):.1f} ~ {max(brightness_series):.1f}"
-          f"（波动 {max(brightness_series) - min(brightness_series):.1f}）")
+    print(
+        f"  逐帧亮度范围 {min(brightness_series):.1f} ~ {max(brightness_series):.1f}"
+        f"（波动 {max(brightness_series) - min(brightness_series):.1f}）"
+    )
 
-    # 证据留存：关键帧 + ROI 标注 + 指标 JSON（reports/ 不可写时自动换目录）
+    # 证据留存：关键帧 + ROI 标注 + 指标 JSON（统一出口 reports/image_quality_demo/）
     evidence_dir = save_evidence(frames, per_frame, baseline, roi, roi_label)
-    if evidence_dir is not None:
-        print(f"\n证据已保存: {evidence_dir}")
-    else:
-        print("\n证据未保存（目录不可写），指标结果不受影响")
+    print(f"\n证据已保存: {evidence_dir}")
 
     print("\n合成变化自检（验证指标链路灵敏度，不触碰相机设置）:")
     failures = run_synthetic_selfcheck(middle.image, roi, baseline)
 
     print("\n真实用例接入方式（把合成变形换成改设备设置即可）:")
     print("  1) baseline: 改设置前抓 2s 窗口 -> aggregate -> before")
-    print("  2) 用 browser/ 或 client/ 改设备设置，等 1~2s 画面稳定（自动曝光补偿需要时间）")
+    print(
+        "  2) 用 browser/ 或 client/ 改设备设置，等 1~2s 画面稳定（自动曝光补偿需要时间）"
+    )
     print("  3) steady: 改完再抓 2s 窗口 -> aggregate -> after")
     print("  4) delta = metrics_delta(before, after)；detect_changes 过阈值，")
-    print("     再按期望方向核对符号（调大亮度 -> Δbrightness>0、调大锐度 -> Δsharpness_pct>0）")
+    print(
+        "     再按期望方向核对符号（调大亮度 -> Δbrightness>0、调大锐度 -> Δsharpness_pct>0）"
+    )
     print("  5) 自动曝光/自动白平衡会吃掉亮度、色度变化：验证这些项前先关自动模式")
     return 0 if failures == 0 else 2
 

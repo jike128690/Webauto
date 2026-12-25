@@ -1,16 +1,22 @@
-# -*- coding: utf-8 -*-
-"""整站抓取脚本：BFS 遍历站内链接，保存 HTML 到 pages 目录。"""
+"""整站抓取脚本：BFS 遍历站内链接，保存 HTML 到 reports/crawl_site/ 目录。"""
 
 import hashlib
 import re
+import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from reporting.outputs import tool_dir
+
 BASE_URL = "https://192.168.3.185/"
-SAVE_DIR = Path(__file__).parent / "pages"
+SAVE_DIR = tool_dir("crawl_site")
 MAX_PAGES = 300
 MAX_DEPTH = 5
 PAGE_TIMEOUT_MS = 15000
@@ -22,18 +28,45 @@ PASSWORD_SEL = "#userPwd"
 LOGIN_BTN_SEL = "#loginbtn"
 
 SPA_VIEWS = [
-    ("preview",  "#preview",      "实时预览"),
-    ("playback", "#playbackbtn",  "录像回放"),
-    ("setup",    "#setupbtn",     "设置"),
+    ("preview", "#preview", "实时预览"),
+    ("playback", "#playbackbtn", "录像回放"),
+    ("setup", "#setupbtn", "设置"),
 ]
 
 SKIP_EXT = {
-    ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".ico", ".bmp",
-    ".css", ".js", ".mjs", ".map",
-    ".pdf", ".zip", ".rar", ".7z", ".gz", ".tar",
-    ".mp4", ".mp3", ".avi", ".mkv", ".wav", ".flv",
-    ".woff", ".woff2", ".ttf", ".otf", ".eot",
-    ".exe", ".msi", ".apk", ".iso",
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".gif",
+    ".webp",
+    ".svg",
+    ".ico",
+    ".bmp",
+    ".css",
+    ".js",
+    ".mjs",
+    ".map",
+    ".pdf",
+    ".zip",
+    ".rar",
+    ".7z",
+    ".gz",
+    ".tar",
+    ".mp4",
+    ".mp3",
+    ".avi",
+    ".mkv",
+    ".wav",
+    ".flv",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".otf",
+    ".eot",
+    ".exe",
+    ".msi",
+    ".apk",
+    ".iso",
 }
 INVALID_CHARS = re.compile(r'[\\/:*?"<>|\r\n\t]')
 
@@ -50,7 +83,9 @@ def url_to_filename(url: str) -> str:
     path = parts.path
     if path in ("", "/"):
         return "index.html"
-    segments = [INVALID_CHARS.sub("_", s) for s in path.split("/") if s not in ("", ".")]
+    segments = [
+        INVALID_CHARS.sub("_", s) for s in path.split("/") if s not in ("", ".")
+    ]
     name = "_".join(segments)
     if parts.query:
         h = hashlib.md5(parts.query.encode("utf-8")).hexdigest()[:8]
@@ -112,13 +147,11 @@ def save_spa_views(page, urls_file, errors_file):
             except PlaywrightTimeoutError:
                 page.wait_for_timeout(1500)
 
-            (SAVE_DIR / f"{name}.html").write_text(
-                page.content(), encoding="utf-8")
+            (SAVE_DIR / f"{name}.html").write_text(page.content(), encoding="utf-8")
             urls_file.write(f"{BASE_URL}\t->\t{name}.html\t(视图:{label})\n")
             print(f"      已保存视图 -> pages\\{name}.html ({label})")
         except Exception as e:
-            errors_file.write(f"视图 {label}({selector}) -> "
-                              f"{type(e).__name__}: {e}\n")
+            errors_file.write(f"视图 {label}({selector}) -> {type(e).__name__}: {e}\n")
             print(f"      视图 {label} 抓取失败: {e}")
 
     try:
@@ -140,7 +173,7 @@ def main():
         context = browser.new_context(
             ignore_https_errors=True,
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+            "(KHTML, like Gecko) Chrome/126.0 Safari/537.36",
         )
         page = context.new_page()
 
@@ -216,16 +249,15 @@ def main():
                     if done >= MAX_PAGES:
                         break
                     h = normalize_url(h)
-                    if (not should_skip(h) and is_same_site(h, origin)
-                            and h not in seen):
+                    if not should_skip(h) and is_same_site(h, origin) and h not in seen:
                         seen.add(h)
                         queue.append((h, depth + 1))
 
     urls_file.close()
     errors_file.close()
     print(f"\n完成！共保存 {done} 个页面到: {SAVE_DIR}")
-    print(f"URL 映射表:   pages\\urls.txt")
-    print(f"失败记录:     pages\\errors.txt")
+    print("URL 映射表:   pages\\urls.txt")
+    print("失败记录:     pages\\errors.txt")
 
 
 if __name__ == "__main__":
