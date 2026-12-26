@@ -7,7 +7,7 @@
 
 from pathlib import Path
 
-from playwright.sync_api import Page, TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import Page
 
 from config import cfg
 from reporting.outputs import debug_dir
@@ -35,13 +35,14 @@ class BasePage(PageActions):
         self.page.goto(self.url, wait_until=wait_until,
                        timeout=timeout or type(self).PAGE_TIMEOUT_MS)
 
-    def wait_ready(self, timeout: int | None = None) -> None:
-        """等待页面加载就绪（networkidle 超时兜底）。"""
+    def wait_ready(self, timeout: int | None = None,
+                   selector: str | None = None) -> None:
+        """等待文档或指定页面标志就绪，避免流媒体页依赖 networkidle。"""
         timeout = timeout or type(self).PAGE_TIMEOUT_MS
-        try:
-            self.page.wait_for_load_state("networkidle", timeout=timeout)
-        except PlaywrightTimeoutError:
-            self.page.wait_for_timeout(type(self).WAIT_FALLBACK_MS)
+        if selector:
+            self.page.locator(selector).wait_for(state="visible", timeout=timeout)
+        else:
+            self.page.wait_for_load_state("domcontentloaded", timeout=timeout)
 
     def save_html(self, filename: str | None = None,
                   save_dir: Path | None = None) -> Path:

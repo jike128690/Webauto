@@ -474,7 +474,7 @@ class PrestartStateTest(unittest.TestCase):
             poller.stop()  # 尚未启动：安全空操作，不影响后续 start
             self.assertFalse(poller.is_running)
             poller.start()
-            await asyncio.sleep(0.15)  # 预算 ~7 拍，容忍调度抖动（原 0.06 偶发只采到 1 拍）
+            await asyncio.sleep(0.4)  # 预算 ~20 拍，强容忍调度抖动（实测 0.06/0.15 均偶发不足）
             poller.stop()
             await poller.wait_stopped()
             return poller, store

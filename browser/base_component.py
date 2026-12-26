@@ -13,6 +13,6 @@ from .page_actions import PageActions
 class BaseComponent(PageActions):
     """功能块组件基类。"""
 
-    def __init__(self, page: Page):
+    def __init__(self, page: Page, action_log: list[tuple[str, float, float]] | None = None):
         """注入 playwright 页面。"""
-        super().__init__(page)
+        super().__init__(page, action_log=action_log)

@@ -36,64 +36,77 @@ class SpeedSlider(BaseComponent):
             self.click(self.SPEED_BTN_SEL)   # 点击“速度”打开速度面板
             handle = self.page.locator(self.SLIDER_HANDLE_SEL)
             box = handle.bounding_box()      # 滑块位置与尺寸
+            if box is None:
+                raise ValueError("Speed slider handle is not visible")
             cx = box["x"] + box["width"] / 2
             cy = box["y"] + box["height"] / 2
             speed = self.speed()             # 滑动前先读取当前速度值
             self.page.mouse.move(cx, cy)
             self.page.mouse.down()           # 按住左键（抓住滑块）
-            for _ in range(rounds):
-                if speed < type(self).MAX_SPEED:
-                    self.page.mouse.move(cx + 10, cy, steps=5)   # 向右拖 10px
-                    speed = self.speed()
-                if speed > type(self).MIN_SPEED:
-                    self.page.mouse.move(cx - 10, cy, steps=5)   # 向左拖 10px
-                    speed = self.speed()
-            self.page.mouse.up()             # 松开左键（放下滑块）
+            try:
+                for _ in range(rounds):
+                    if speed < type(self).MAX_SPEED:
+                        self.page.mouse.move(cx + 10, cy, steps=5)
+                        speed = self.speed()
+                    if speed > type(self).MIN_SPEED:
+                        self.page.mouse.move(cx - 10, cy, steps=5)
+                        speed = self.speed()
+            finally:
+                self.page.mouse.up()
 
     def _handle_center(self) -> tuple[float, float]:
         """打开速度面板，返回滑块中心坐标。"""
         self.click(self.SPEED_BTN_SEL)
         box = self.page.locator(self.SLIDER_HANDLE_SEL).bounding_box()
+        if box is None:
+            raise ValueError("Speed slider handle is not visible")
         return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+    def _drag_to(self, target: int, *, panel_open: bool = False) -> None:
+        """Move one tick at a time and always release the mouse."""
+        if panel_open:
+            box = self.page.locator(self.SLIDER_HANDLE_SEL).bounding_box()
+            if box is None:
+                raise ValueError("Speed slider handle is not visible")
+            cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        else:
+            cx, cy = self._handle_center()
+        speed = self.speed()
+        track = self.page.locator("#horizontal_slider").bounding_box()
+        handle = self.page.locator(self.SLIDER_HANDLE_SEL).bounding_box()
+        if track is None or handle is None:
+            raise ValueError("Speed slider track or handle is not visible")
+        tick = (track["width"] - handle["width"]) / (type(self).MAX_SPEED - type(self).MIN_SPEED)
+        self.page.mouse.move(cx, cy)
+        self.page.mouse.down()
+        try:
+            for _ in range(type(self).MAX_SPEED):
+                if speed == target:
+                    return
+                cx += tick if speed < target else -tick
+                self.page.mouse.move(cx, cy, steps=5)
+                speed = self.speed()
+            if speed != target:
+                raise RuntimeError(f"Could not set PTZ speed to {target}; current speed is {speed}")
+        finally:
+            self.page.mouse.up()
 
     def increase(self, amount: int = 1) -> None:
         """增大云台速度（每档向右拖 10px，最多到 8）。"""
         with self.action_mark("speed.increase"):
-            cx, cy = self._handle_center()
-            self.page.mouse.move(cx, cy)
-            self.page.mouse.down()
-            for _ in range(amount):
-                if self.speed() >= type(self).MAX_SPEED:
-                    break
-                cx += 10
-                self.page.mouse.move(cx, cy, steps=5)
-            self.page.mouse.up()
+            self.click(self.SPEED_BTN_SEL)
+            target = min(type(self).MAX_SPEED, self.speed() + max(0, amount))
+            self._drag_to(target, panel_open=True)
 
     def decrease(self, amount: int = 1) -> None:
         """减小云台速度（每档向左拖 10px，最少到 1）。"""
         with self.action_mark("speed.decrease"):
-            cx, cy = self._handle_center()
-            self.page.mouse.move(cx, cy)
-            self.page.mouse.down()
-            for _ in range(amount):
-                if self.speed() <= type(self).MIN_SPEED:
-                    break
-                cx -= 10
-                self.page.mouse.move(cx, cy, steps=5)
-            self.page.mouse.up()
+            self.click(self.SPEED_BTN_SEL)
+            target = max(type(self).MIN_SPEED, self.speed() - max(0, amount))
+            self._drag_to(target, panel_open=True)
 
     def set(self, target: int) -> None:
         """调整云台速度到目标值（1~8），微调直到一致。"""
         target = min(max(target, type(self).MIN_SPEED), type(self).MAX_SPEED)
         with self.action_mark(f"speed.set:{target}"):
-            cx, cy = self._handle_center()
-            speed = self.speed()
-            self.page.mouse.move(cx, cy)
-            self.page.mouse.down()
-            for _ in range(16):
-                if speed == target:
-                    break
-                cx += 10 if speed < target else -10
-                self.page.mouse.move(cx, cy, steps=5)
-                speed = self.speed()
-            self.page.mouse.up()
+            self._drag_to(target)

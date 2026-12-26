@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""页面截图帧源（PoC）：Playwright Page.screenshot 序列采帧。
+"""页面截图帧源（PoC）：Playwright Page.screenshot / locator.screenshot 序列采帧。
 
 作为视频流接入前的最小可行通道（web.md 落地建议第 2 条）：
-每帧一次整页截图，时间戳与图像在同一 capture() 内取得。
+每帧一次截图（元素或整页），时间戳与图像在同一 capture() 内取得。
 速率受页面渲染影响，仅用于亮度/帧差等粗粒度指标，不承诺实时性。
 """
 
@@ -18,7 +18,10 @@ from .base import Frame, FrameSource
 class ScreenshotFrameSource(FrameSource):
     """Playwright 页面截图帧源：一次 capture() = 一张截图。
 
-    默认截整页；传入 selector 时只截目标元素（例如预览视频元素）。
+    两种取景方式（整页为保留的原始通道，元素截取为预览链路默认）：
+      - selector=None：整页截图（原始方式，失败诊断/全景比对用）；
+      - selector="#rtc_media_player"：只截该 video 元素，
+        只取视频画面不掺页面 chrome（PreviewFrame 链路默认用法）。
     注意：Playwright Page 必须在创建它的线程中使用，本帧源不自行创建后台线程。
     """
 

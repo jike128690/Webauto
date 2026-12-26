@@ -23,7 +23,7 @@ class LoginPage(BasePage):
         """依次切换语言，返回实际生效的语言值列表（供比对验证）。"""
         switched = []
         for lang in langs or type(self).LANGUAGE_OPT:
-            self.page.select_option(self.LANGUAGE_SEL, lang)
+            self.select_option(self.LANGUAGE_SEL, lang)
             switched.append(self.page.locator(self.LANGUAGE_SEL).input_value())
         return switched
 
@@ -37,15 +37,15 @@ class LoginPage(BasePage):
         return self.page.locator(self.USERNAME_SEL).first.is_hidden()
 
     def fill_credentials(self, user: str, pwd: str, remember: bool = True) -> None:
-        self.page.fill(self.USERNAME_SEL, user)
-        self.page.fill(self.PASSWORD_SEL, pwd)
+        self.fill(self.USERNAME_SEL, user)
+        self.fill(self.PASSWORD_SEL, pwd)
         if remember:
-            self.page.check(self.REMEMBER_SEL)
+            self.check(self.REMEMBER_SEL)
         else:
-            self.page.uncheck(self.REMEMBER_SEL)
+            self.uncheck(self.REMEMBER_SEL)
 
     def click_login(self) -> None:
-        self.page.click(self.LOGIN_BTN_SEL)
+        self.click(self.LOGIN_BTN_SEL)
 
     def wait_login_success(self, timeout: int | None = None) -> bool:
         timeout = timeout or type(self).LOGIN_TIMEOUT_MS

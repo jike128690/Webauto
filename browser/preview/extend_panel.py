@@ -14,6 +14,9 @@ class ExtendPanel(BaseComponent):
     ICON_ZONE_EXPOSURE_SEL = ".icon_Zone_exposure"
     AUTO_SCAN_SEL = ".auto-scan"
     VOICE_SEL = ".func_voice"
+    FIRE_SEL = ".func_fire"            # 火点图标
+    WIPER_ICON_SEL = ".func_wiper"      # 雨刷图标
+    LASER_ICON_SEL = ".func_contrl_laser"  # 激光图标
 
     def open(self) -> None:
         """打开扩展功能面板。"""
@@ -44,3 +47,18 @@ class ExtendPanel(BaseComponent):
         """语音对讲。"""
         with self.action_mark("extend.voice"):
             self.click(self.VOICE_SEL)
+
+    def fire(self) -> None:
+        """火点侦测开关图标。"""
+        with self.action_mark("extend.fire"):
+            self.click(self.FIRE_SEL)
+
+    def wiper(self) -> None:
+        """雨刷开关图标。"""
+        with self.action_mark("extend.wiper"):
+            self.click(self.WIPER_ICON_SEL)
+
+    def laser(self) -> None:
+        """激光开关图标。"""
+        with self.action_mark("extend.laser"):
+            self.click(self.LASER_ICON_SEL)

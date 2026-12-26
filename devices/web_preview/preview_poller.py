@@ -16,6 +16,10 @@ from .preview_poller_types import PreviewFrameHealth
 class WebPreviewPoller:
     """截图、OpenCV 快速判定并缓存结果。
 
+    默认只截 #rtc_media_player 视频元素（与 browser/preview/preview_page.py
+    的 MEDIA_PLAYER 同值；分层上 devices 不 import browser，故各自字面量维护）；
+    selector=None 保留原方式（整页截图），供诊断/全景比对复用。
+
     Playwright 的 Page 不是线程安全对象，因此第一版不在后台线程调用 screenshot。
     ``sample_once`` / ``wait_until_ready`` 必须在创建 Page 的线程中执行。
     """

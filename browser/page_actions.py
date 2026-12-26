@@ -35,10 +35,11 @@ def _log_methods(cls):
 class PageActions:
     """原子操作基类：__init__ 注入 playwright Page，子类复用全部薄封装。"""
 
-    def __init__(self, page: Page):
+    def __init__(self, page: Page, action_log: list[tuple[str, float, float]] | None = None):
         """注入页面并初始化动作打标日志。"""
         self.page = page
-        self.action_log: list[tuple[str, float, float]] = []
+        # Pages and their child components share one timeline.
+        self.action_log = action_log if action_log is not None else []
 
     def action_mark(self, name: str = ""):
         """动作打标：记录动作起止时间戳（t_start/t_end），供时间窗切分与采帧对齐。
@@ -146,12 +147,16 @@ class PageActions:
     def press_and_hold(self, selector: str, duration_ms: int = 1000) -> None:
         """长按元素指定毫秒。"""
         box = self.page.locator(selector).first.bounding_box()
+        if box is None:
+            raise ValueError(f"Cannot press element without a visible bounding box: {selector}")
         cx = box["x"] + box["width"] / 2
         cy = box["y"] + box["height"] / 2
         self.page.mouse.move(cx, cy)
         self.page.mouse.down()
-        self.page.wait_for_timeout(duration_ms)
-        self.page.mouse.up()
+        try:
+            self.page.wait_for_timeout(duration_ms)
+        finally:
+            self.page.mouse.up()
 
     def mouse_wheel(self, dx: float, dy: float) -> None:
         """滚动鼠标滚轮。"""

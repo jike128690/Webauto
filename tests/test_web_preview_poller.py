@@ -6,6 +6,7 @@ import numpy as np
 from devices.web_preview import WebPreviewPoller
 from devices.web_preview import PreviewFrameHealth, PreviewFrameStaleError, PreviewFrameStore
 from media.base import Frame, FrameSource
+from media.screenshot_source import ScreenshotFrameSource
 
 
 class SequenceSource(FrameSource):
@@ -38,6 +39,16 @@ def test_preview_poller_accepts_consecutive_valid_frames():
     assert result.ok
     assert result.metrics["width"] == 120
     assert len(poller.store.snapshot()) == 2
+
+
+def test_preview_poller_defaults_to_media_player_element():
+    """预览链路默认只截 #rtc_media_player 元素；selector=None 保留整页路径。"""
+    poller = WebPreviewPoller(page=object())
+    assert isinstance(poller.source, ScreenshotFrameSource)
+    assert poller.source.selector == "#rtc_media_player"
+
+    full_page = WebPreviewPoller(page=object(), selector=None)
+    assert full_page.source.selector is None
 
 
 def test_preview_poller_rejects_black_frame():

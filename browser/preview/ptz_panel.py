@@ -5,8 +5,6 @@
 方向 -> 选择器改为直查表，去掉 direction->attr->getattr 三层间接。
 """
 
-from time import sleep
-
 from config.logger import logger
 
 from ..base_component import BaseComponent
@@ -38,6 +36,13 @@ class PTZPanel(BaseComponent):
     PREPOINT_SEL = "#prepoint"
     PRESET_CALL_SEL = "#prepoint_call"  # 调用预置点按钮（title 仅是悬浮提示，id 才稳定）
     PRESET_SET_SEL = "#prepoint_set"    # 设置预置点按钮（同上）
+    # ---- 巡航（#advanced_ul2，默认隐藏）----
+    CRUISE_LABEL_SEL = "#cruisePathlbl"   # “巡航”标签
+    CRUISE_INPUT_SEL = "#cruise"
+    CRUISE_SET_SEL = "#cruise_set"        # 调用巡航路径
+    CRUISE_STOP_SEL = "#cruise_stop"      # 停止巡航路径
+    # ---- 云台中心自动巡航（与各迷你云台重名，按主云台容器区分）----
+    AUTO_CRUISE_SEL = "#PTZCtrlLayer #autocruise"
 
     # 方向 -> 选择器直查表
     _DIR_SEL = {
@@ -65,7 +70,7 @@ class PTZPanel(BaseComponent):
             with self.action_mark(f"ptz.press_all:{direction}"):
                 self.press_and_hold(sel, duration_ms=duration_ms)
             logger.info(f"云台 {direction} 方向键长按 {duration_ms/1000} 秒")
-            sleep(duration_ms / 1000)  # 每个方向按住后停顿一段时间
+            self.page.wait_for_timeout(duration_ms)
 
     def zoom(self, amount: int = 1) -> None:
         """云台变倍（正=放大，负=缩小）。"""
@@ -110,3 +115,23 @@ class PTZPanel(BaseComponent):
             self.click(self.PREPOINT_SEL)
             self.fill(self.PREPOINT_SEL, index)
             self.click(self.PRESET_CALL_SEL)
+
+    # ---- 巡航 ----
+    def auto_cruise(self) -> None:
+        """云台中心键：启动/停止自动巡航。"""
+        with self.action_mark("ptz.auto_cruise"):
+            self.click(self.AUTO_CRUISE_SEL)
+
+    def cruise_call(self, index: str) -> None:
+        """调用巡航路径（面板默认隐藏，设备启用巡航时可见）。"""
+        with self.action_mark(f"ptz.cruise_call:{index}"):
+            self.click(self.CRUISE_LABEL_SEL)
+            self.click(self.CRUISE_INPUT_SEL)
+            self.fill(self.CRUISE_INPUT_SEL, index)
+            self.click(self.CRUISE_SET_SEL)
+
+    def cruise_stop(self) -> None:
+        """停止巡航路径。"""
+        with self.action_mark("ptz.cruise_stop"):
+            self.click(self.CRUISE_LABEL_SEL)
+            self.click(self.CRUISE_STOP_SEL)
