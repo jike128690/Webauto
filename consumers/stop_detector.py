@@ -26,14 +26,16 @@ from devices.ptz import PtzSample, PtzStore
 def _kinematics_from_config() -> PtzKinematics:
     """按 config 的 ptz_kinematics 段构建换算关系（与 assertions/polls 同源映射）。"""
     k = cfg.ptz_kinematics
-    return PtzKinematics(raw_per_deg=k.raw_per_deg,
-                         pan_wrap_deg=k.pan_wrap_deg,
-                         tilt_wrap_deg=k.tilt_wrap_deg,
-                         tilt_up_limit_deg=k.tilt_up_limit_deg,
-                         tilt_down_limit_deg=k.tilt_down_limit_deg,
-                         zoom_raw_max=k.zoom_raw_max,
-                         zoom_factor_min=k.zoom_factor_min,
-                         zoom_factor_max=k.zoom_factor_max)
+    return PtzKinematics(
+        raw_per_deg=k.raw_per_deg,
+        pan_wrap_deg=k.pan_wrap_deg,
+        tilt_wrap_deg=k.tilt_wrap_deg,
+        tilt_up_limit_deg=k.tilt_up_limit_deg,
+        tilt_down_limit_deg=k.tilt_down_limit_deg,
+        zoom_raw_max=k.zoom_raw_max,
+        zoom_factor_min=k.zoom_factor_min,
+        zoom_factor_max=k.zoom_factor_max,
+    )
 
 
 class StopDetector:
@@ -42,17 +44,24 @@ class StopDetector:
     #: 慢路径重查间隔（秒）：采样节奏才是瓶颈，重查只做兜底
     _RECHECK_S = 0.02
 
-    def __init__(self, store: PtzStore, manager: SamplingRequestManager, *,
-                 timeout_s: float | None = None,
-                 kinematics: PtzKinematics | None = None):
+    def __init__(
+        self,
+        store: PtzStore,
+        manager: SamplingRequestManager,
+        *,
+        timeout_s: float | None = None,
+        kinematics: PtzKinematics | None = None,
+    ):
         """store=数据缓存；manager=采样需求登记；timeout_s 缺省读 config。"""
         t = cfg.thresholds.ptz
         self.store = store
         self.manager = manager
-        self.timeout_s = (timeout_s if timeout_s is not None
-                          else t.poll_timeout_ms / 1000)
-        self.kinematics = (kinematics if kinematics is not None
-                           else _kinematics_from_config())
+        self.timeout_s = (
+            timeout_s if timeout_s is not None else t.poll_timeout_ms / 1000
+        )
+        self.kinematics = (
+            kinematics if kinematics is not None else _kinematics_from_config()
+        )
         # 收敛参数快照：构造时读一次 config，与 store 同源
         self.eps_deg = t.stop_eps_deg
         self.count = t.stop_count
@@ -66,8 +75,7 @@ class StopDetector:
 
         # 快路径：货架上的窗口已收敛且新鲜 -> 免重采立即返回
         window = self.store.snapshot()
-        if (self._converged(window)
-                and self.store.is_fresh(self._freshness_budget_ms())):
+        if self._converged(window) and self.store.is_fresh(self._freshness_budget_ms()):
             return window
 
         # 慢路径：登记 PRECISION 催生产，小步重查直到收敛（出 with 自动释放）
@@ -75,11 +83,11 @@ class StopDetector:
             while time.monotonic() < deadline:
                 time.sleep(self._RECHECK_S)
                 window = self.store.snapshot()
-                if (self._converged(window)
-                        and self.store.is_fresh(self._freshness_budget_ms())):
+                if self._converged(window) and self.store.is_fresh(
+                    self._freshness_budget_ms()
+                ):
                     return window
-            raise TimeoutError(
-                f"云台 {timeout:g}s 内未停止（{self._diagnose()}）")
+            raise TimeoutError(f"云台 {timeout:g}s 内未停止（{self._diagnose()}）")
 
     def assert_stopped(self, timeout_s: float | None = None) -> None:
         """断言云台已停止：超时转 AssertionError（附诊断）。"""
@@ -92,9 +100,13 @@ class StopDetector:
     # ---- 内部 ----
     def _converged(self, window: list[PtzSample]) -> bool:
         """窗口是否收敛：最近 count+1 条的 pan/tilt/Z 增量全部在阈值内。"""
-        return is_converged([s.position for s in window],
-                            eps_deg=self.eps_deg, count=self.count,
-                            eps_raw=self.eps_raw, kinematics=self.kinematics)
+        return is_converged(
+            [s.position for s in window],
+            eps_deg=self.eps_deg,
+            count=self.count,
+            eps_raw=self.eps_raw,
+            kinematics=self.kinematics,
+        )
 
     def _freshness_budget_ms(self) -> float:
         """新鲜度预算（自适应）：2×当前生效等级的采样周期。"""

@@ -1,6 +1,6 @@
 """云台接口判定 e2e 用例：UI 触发 -> 接口断言（复用 cases 链路函数，薄封装）。
 
-执行顺序与 cases/ptz_api_case.py::main() 一致（先方向后变倍，按声明顺序串行）；
+执行顺序：先方向后变倍，按本文件声明顺序串行（云台物理状态依赖）；
 等停/取现值已切到新采样链路（detector/store 参数）：
   browser     PreviewPage.ptz.move_and_hold() / hold_zoom()  UI 触发（自动打标）
   devices/ptz PtzPoller 专线程常驻采样 -> PtzStore 环形缓存（session 级）

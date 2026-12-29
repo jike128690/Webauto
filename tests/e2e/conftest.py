@@ -1,6 +1,6 @@
 """e2e fixtures：设备接口客户端 + 浏览器会话（session 级复用）。
 
-对应 cases/ptz_api_case.py::main() 的资源编排逻辑：
+资源编排（测试统一走 pytest 后由本文件负责）：
 浏览器启动/登录/进预览/速度固定整个 session 只做一次，
 方向与变倍用例共享同一登录会话（pytest 默认按序串行，符合物理设备的状态依赖）。
 新采样链路（PtzPoller 专线程常驻采样）同样 session 级起停一次：

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """全局日志：loguru 统一配置，两种模式（开发阶段约定）。
 
 模式：
@@ -16,8 +15,8 @@
                          runner 与 pytest 子进程同写一份；直跑无注入只进 app.log）
 """
 
-import sys
 import os
+import sys
 from pathlib import Path
 
 from loguru import logger
@@ -31,12 +30,13 @@ RUN_LOG_ENV = "WEB_AUTO_RUN_LOG"
 # 级别覆盖环境变量（runner --debug / 直跑调试），优先于 config.yaml 的 log.level
 LOG_LEVEL_ENV = "WEB_AUTO_LOG_LEVEL"
 
-_FMT = ("<fg #B0BEC5>{time:YYYY-MM-DD HH:mm:ss.SSS}</> | "
-        "<bold><level>{level: <8}</level></bold> | "
-        "<cyan>{name}</cyan>:<yellow>{line}</yellow> - "
-        "<level>{message}</level>")
-_FMT_PLAIN = ("{time:YYYY-MM-DD HH:mm:ss.SSS} | {level: <8} | "
-              "{name}:{line} - {message}")
+_FMT = (
+    "<fg #B0BEC5>{time:YYYY-MM-DD HH:mm:ss.SSS}</> | "
+    "<bold><level>{level: <8}</level></bold> | "
+    "<cyan>{name}</cyan>:<yellow>{line}</yellow> - "
+    "<level>{message}</level>"
+)
+_FMT_PLAIN = "{time:YYYY-MM-DD HH:mm:ss.SSS} | {level: <8} | {name}:{line} - {message}"
 
 _RUN_SINK_ID: int | None = None
 _RUN_SINK_PATH: Path | None = None
@@ -95,9 +95,14 @@ def _rebuild():
     level = effective_level()
     logger.add(sys.stderr, level=level, format=_FMT, colorize=True)
     if cfg.log.file:
-        logger.add(_PROJECT_ROOT / cfg.log.file, level=level,
-                   format=_FMT_PLAIN, encoding="utf-8-sig",
-                   rotation=cfg.log.rotation, retention=cfg.log.retention)
+        logger.add(
+            _PROJECT_ROOT / cfg.log.file,
+            level=level,
+            format=_FMT_PLAIN,
+            encoding="utf-8-sig",
+            rotation=cfg.log.rotation,
+            retention=cfg.log.retention,
+        )
     _attach_run_sink()
 
 

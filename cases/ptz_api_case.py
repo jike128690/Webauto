@@ -1,4 +1,4 @@
-"""云台接口判定用例：登录 -> 进预览 -> UI 触发转动/变倍 -> 接口断言。
+"""云台接口判定用例链路：UI 触发转动/变倍 -> 接口断言（测试统一走 pytest）。
 
 链路（对应 web.md 分层）：
   browser    PreviewPage.ptz.move_and_hold() / hold_zoom()  UI 触发转动/变倍（自动打标）
@@ -15,8 +15,7 @@ detector/store）：
   - 等停走 StopDetector 常驻采样快/慢路径（快路径免重采；慢路径登记
     PRECISION 催生产），现值取 store.latest()；
   - 动作与等停期间登记 ACTIVE(500ms) 采样（_action_sampling），避免长按落在
-    IDLE 采样缝隙里被快路径误判为“已停止”；
-  - 脚本直跑与 e2e 均经 PtzPoller 专线程常驻采样。
+    IDLE 采样缝隙里被快路径误判为“已停止”。
 
 判定哲学（镜像容忍）：过/不过只看**幅度**（|Δ| >= 阈值）；方向与预期
 相反不判错——标注为镜像（left/right 整对反=左右镜像、up/down 整对反=
@@ -29,28 +28,19 @@ detector/store）：
 变倍端点守卫：起始已到最大/最小倍数时，先反向变倍让出行程再测（同理）。
 
 断言失败时留存现场（页面截图 + 原始读数/角度/倍数/打标 JSON），
-e2e 经 reporting 登记后由 conftest 统一附加到 Allure；
-直跑脚本写入 reports/ptz_api_case/<run_id>/（runner 运行时写入本次 run/evidence/）。
+经 reporting 登记后由 conftest 统一附加到 Allure，落盘位置
+reports/ptz_api_case/<run_id>/（runner 运行时写入本次 run/evidence/）。
 
 前置确认：site.url（Web UI）与 device_api.base_url（接口）需指向同一台球机，
 否则“UI 转的是这台、接口查的是那台”，断言必然失败。
 """
 
-import sys
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import asdict
-from pathlib import Path
-from urllib.parse import urlparse
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from playwright.sync_api import sync_playwright
 
 from assertions.ptz import assert_ptz_moved
-from browser.login.login_page import LoginPage
 from browser.preview.preview_page import PreviewPage
-from client.base_client import TransportError
 from client.ptz_client import PtzClient
 from config import cfg
 from config.logger import logger
@@ -58,7 +48,7 @@ from consumers import StopDetector, archive_samples
 from core.polling import SamplingLevel
 from core.ptz import MirrorTracker, PtzKinematics, PtzPosition
 from core.vision.evidence import EvidenceStore
-from devices.ptz import PtzPoller, PtzStore
+from devices.ptz import PtzStore
 from reporting import case_evidence_root, evidence_dir, record_artifact, step
 
 MOVE_DURATION_MS = 3000  # 每个方向 UI 长按时长（毫秒）
@@ -367,9 +357,8 @@ def _save_evidence(
 ) -> None:
     """断言失败时留存现场：页面截图 + 原始/角度/打标数据 JSON（同目录归档）。
 
-    证据先落盘，再登记给 conftest 附加到 Allure：
-    e2e 经 pytest 运行时由 tests/e2e/conftest.py 统一附加；
-    脚本直跑无收集器时仅落盘（证据目录按 run_id 隔离）。
+    证据先落盘，再登记给 conftest 统一附加到 Allure
+    （tests/e2e/conftest.py；证据目录按 run_id 隔离）。
     追加整段采样窗口归档（序号/时间戳/stale 随档）。
     """
     ev = EvidenceStore(evidence_dir(EVIDENCE_DIR))
@@ -409,82 +398,3 @@ def _save_evidence(
         mime="application/json",
     )
     logger.error(f"[{direction}] 证据已存至 {ev.run_dir}")
-
-
-def main() -> None:
-    # 前置检查：Web UI 与接口需指向同一台球机
-    site_host = urlparse(cfg.site.url).hostname
-    api_host = urlparse(cfg.device_api.base_url).hostname
-    if site_host != api_host:
-        logger.warning(
-            f"站点 {site_host} 与接口主机 {api_host} 不一致，"
-            "请确认是同一台球机，否则断言无意义"
-        )
-
-    ptz_api = PtzClient.from_config()
-    # 统一走常驻采样链路：专线程常驻 PtzPoller（脚本直跑与 e2e 一致）
-    with PtzPoller(query=ptz_api.get_position) as ptz_sampler:
-        detector = StopDetector(ptz_sampler.store, ptz_sampler.manager)
-        logger.info("启动浏览器（系统 Chrome）并登录内网站点")
-        with sync_playwright() as p:
-            browser = p.chromium.launch(channel="chrome", headless=cfg.site.headless)
-            context = browser.new_context(ignore_https_errors=cfg.site.ignore_https_errors)
-            page = context.new_page()
-
-            login = LoginPage(page, url=cfg.site.url, name="login")
-            login.goto()
-            login.wait_ready()
-            if not login.login(cfg.login.username, cfg.login.password):
-                logger.error("登录失败，终止")
-                browser.close()
-                return
-            logger.success("登录成功")
-
-            preview = PreviewPage(page, url=cfg.site.url, name="preview")
-            preview.open()
-            logger.info("进入实时预览视图，开始接口判定")
-
-            # 固定速度到标定基准（阈值按 速度8 × 3秒 长按的实测偏移标定）
-            preview.speed.set(MOVE_SPEED)
-            logger.info(f"云台速度固定为 {MOVE_SPEED}（标定基准）")
-
-            failed: list[str] = []
-            transport_err: TransportError | None = None
-            mirror = MirrorTracker()
-            runners = [(d, move_and_assert) for d in DIRECTIONS]
-            runners += [(d, zoom_and_assert) for d in ZOOM_DIRECTIONS]
-            for direction, runner in runners:
-                try:
-                    runner(
-                        ptz_api, preview, direction,
-                        detector=detector, store=ptz_sampler.store,
-                        mirror=mirror,
-                    )
-                except AssertionError as e:
-                    failed.append(direction)
-                    logger.error(f"[{direction}] 用例失败: {e}")
-                except TransportError as e:
-                    transport_err = e
-                    logger.error(f"设备接口异常，终止: {e}")
-                    break
-
-            browser.close()
-
-    # 镜像归类：成对反向仅标注；单边反向（不成对、无法归类）判失败
-    if transport_err is None:
-        for finding in mirror.findings():
-            logger.info(f"镜像检测：{finding}")
-        for direction in mirror.single_sided():
-            if direction not in failed:
-                failed.append(direction)
-                logger.error(f"[{direction}] 单边反向（不成对，无法归类镜像），判失败")
-
-    if transport_err is not None:
-        raise SystemExit(f"设备接口异常: {transport_err}")
-    if failed:
-        raise SystemExit(f"失败方向: {failed}")
-    logger.success("全部方向/变倍接口判定通过")
-
-
-if __name__ == "__main__":
-    main()
