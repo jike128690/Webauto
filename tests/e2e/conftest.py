@@ -18,16 +18,19 @@ from urllib.parse import urlparse
 import allure
 import pytest
 from playwright.sync_api import sync_playwright
+from playwright.async_api import async_playwright
 
 from browser.login.login_page import LoginPage
 from browser.preview.preview_page import PreviewPage
+from browser.runtime import AsyncObjectProxy, BrowserRuntime
 from cases.ptz_api_case import MOVE_SPEED
 from client.ptz_client import PtzClient
 from config import cfg
-from config.logger import logger
+from config.logger import effective_level, logger
 from consumers import StopDetector
 from core.ptz import MirrorTracker
 from devices.ptz import PtzPoller
+from devices.watchdog import WatchdogService
 from reporting import (
     case_evidence_root,
     clear_artifacts,
@@ -36,6 +39,8 @@ from reporting import (
     take_artifacts,
 )
 _ACTIVE_PAGE = None
+_ACTIVE_STOP = None       # StopController（watchdog 触发置位，pytest 钩子消费）
+_WATCHDOG_SERVICE = None  # WatchdogService（watchdog_service 夹具暴露给用例）
 _LOG_LINES: list[str] = []
 _LOG_SINK_ID: int | None = None
 
@@ -164,6 +169,29 @@ def _attach_logs(phase: str) -> None:
     _attach_text(text, f"loguru_{phase}")
 
 
+def pytest_addoption(parser):
+    """看门狗停止演示开关（演示会真实终止会话，默认跳过）。"""
+    parser.addoption(
+        "--watchdog-stop-demo", action="store_true", default=False,
+        help="启用看门狗停止演示用例（页面无图 -> 终止会话）")
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers",
+        "watchdog_stop: 看门狗停止演示（默认跳过，--watchdog-stop-demo 启用）")
+
+
+def pytest_collection_modifyitems(config, items):
+    """默认跳过停止演示用例（避免正常 e2e 会话被终止）。"""
+    if config.getoption("--watchdog-stop-demo"):
+        return
+    skip = pytest.mark.skip(reason="停止演示默认跳过：--watchdog-stop-demo 启用")
+    for item in items:
+        if "watchdog_stop" in item.keywords:
+            item.add_marker(skip)
+
+
 def pytest_sessionstart(session) -> None:
     """会话级日志收集 sink：保留环形缓冲，失败时随报告附加切片。"""
     global _LOG_SINK_ID
@@ -175,7 +203,7 @@ def pytest_sessionstart(session) -> None:
 
     _LOG_SINK_ID = logger.add(
         _sink,
-        level=cfg.log.level,
+        level=effective_level(),
         format="{time:HH:mm:ss.SSS} | {level: <7} | {message}",
     )
 
@@ -195,6 +223,14 @@ def pytest_runtest_logstart(nodeid, location) -> None:
     """每个用例开始时重置证据收集器与日志切片。"""
     clear_artifacts()
     _LOG_LINES.clear()
+
+
+def pytest_runtest_protocol(item, nextitem):
+    """watchdog 已触发停止时，不再运行下一个用例，立即终止会话。"""
+    stop = _ACTIVE_STOP
+    if stop is not None and stop.triggered():
+        pytest.exit(f"预览看门狗终止会话: {stop.reason}", returncode=1)
+    return None   # 继续默认执行协议
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -251,9 +287,8 @@ def mirror() -> MirrorTracker:
     return MirrorTracker()
 
 
-@pytest.fixture(scope="session")
-def preview() -> PreviewPage:
-    """登录内网站点并进入实时预览，云台速度固定到阈值标定基准。"""
+def _preview_sync():
+    """sync 轨（回退开关 runtime.mode=sync）：原同步 Playwright 逻辑。"""
     global _ACTIVE_PAGE
     logger.info("启动浏览器（系统 Chrome）并登录内网站点")
     with sync_playwright() as p:
@@ -283,3 +318,88 @@ def preview() -> PreviewPage:
         finally:
             _ACTIVE_PAGE = None
             browser.close()
+
+
+@pytest.fixture(scope="session")
+def preview() -> PreviewPage:
+    """登录内网站点并进入实时预览，云台速度固定到阈值标定基准。
+
+    浏览器轨道由 config runtime.mode 决定：
+        brt -> BrowserRuntime 专线程事件循环（async playwright + 预览看门狗）；
+        sync -> 原同步 Playwright（回退开关，无看门狗）。
+    """
+    global _ACTIVE_PAGE, _ACTIVE_STOP, _WATCHDOG_SERVICE
+    if cfg.runtime.mode != "brt":
+        yield from _preview_sync()
+        return
+
+    logger.info("启动浏览器（系统 Chrome，BRT 轨）并登录内网站点")
+    runtime = BrowserRuntime()
+    runtime.start()
+    pw = runtime.run(async_playwright().start())
+    browser = runtime.run(
+        pw.chromium.launch(channel="chrome", headless=cfg.site.headless))
+    context = None
+    page = None
+    watchdog = None
+    try:
+        context = runtime.run(
+            browser.new_context(ignore_https_errors=cfg.site.ignore_https_errors))
+        async_page = runtime.run(context.new_page())
+        page = AsyncObjectProxy(async_page, runtime)
+        _ACTIVE_PAGE = page
+
+        login = LoginPage(page, url=cfg.site.url, name="login")
+        login.goto()
+        login.wait_ready()
+        assert login.login(cfg.login.username, cfg.login.password), "登录失败，终止"
+
+        view = PreviewPage(page, url=cfg.site.url, name="preview")
+        view.open()
+        view.speed.set(MOVE_SPEED)
+        logger.info(f"进入实时预览，云台速度固定为 {MOVE_SPEED}（标定基准）")
+
+        if cfg.watchdog.enabled:
+            watchdog = WatchdogService(
+                runtime, async_page, context,
+                rtsp_url=cfg.watchdog.rtsp_url,
+                page_interval_ms=cfg.watchdog.page_interval_ms,
+                rtsp_interval_ms=cfg.watchdog.rtsp_interval_ms,
+                window_ms=cfg.watchdog.window_ms,
+                min_valid_in_window=cfg.watchdog.min_valid_in_window,
+                consecutive_windows=cfg.watchdog.consecutive_windows,
+                warmup_windows=cfg.watchdog.warmup_windows,
+                evidence_root=case_evidence_root("watchdog"),
+            )
+            watchdog.start()
+            _WATCHDOG_SERVICE = watchdog
+            _ACTIVE_STOP = watchdog.stop_controller
+        yield view
+    except Exception as exc:
+        if page is not None:
+            _capture_setup_failure(page, exc)
+        raise
+    finally:
+        _ACTIVE_PAGE = None
+        _ACTIVE_STOP = None
+        _WATCHDOG_SERVICE = None
+        if watchdog is not None:
+            watchdog.stop()
+        closers = [browser.close, pw.stop]
+        if context is not None:
+            closers.insert(0, context.close)
+        for close in closers:
+            if runtime.is_running:
+                try:
+                    runtime.run(close(), timeout_s=15)
+                except Exception as exc:
+                    logger.warning(f"BRT 收尾步骤失败（继续下一项）: {exc}")
+        runtime.stop()
+
+
+@pytest.fixture(scope="session")
+def watchdog_service() -> WatchdogService:
+    """预览看门狗服务（BRT 轨且 enabled 才有；供验证用例读取判定结果）。"""
+    if _WATCHDOG_SERVICE is None:
+        pytest.skip("预览看门狗未启用（runtime.mode!=brt 或 watchdog.enabled=false）")
+    return _WATCHDOG_SERVICE

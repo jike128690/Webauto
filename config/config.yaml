@@ -1,13 +1,30 @@
 # 全局配置：站点/登录/超时，命令行可覆盖，如 login.password=xxx
 
 site:
-  url: "https://192.168.3.108"
+  url: "https://192.168.3.109"
   ignore_https_errors: true
   headless: false
 
+# 浏览器运行时轨道：sync=原同步 Playwright（回退开关）；brt=BrowserRuntime
+# 专线程事件循环（async playwright，预览看门狗等常驻采样的宿主）
+runtime:
+  mode: brt
+
+# 预览看门狗（tests/e2e）：页面无图（连续 consecutive_windows 个 20s 窗口内
+# 有效帧 < min_valid_in_window）即终止测试会话；RTSP 通道只做交叉诊断不参与停止
+watchdog:
+  enabled: true
+  page_interval_ms: 500 # 页面元素截图采样周期
+  rtsp_interval_ms: 2000 # RTSP 流采样周期
+  window_ms: 20000 # 判定窗口
+  min_valid_in_window: 3 # 窗口内有效帧下限（有图判定线）
+  consecutive_windows: 2 # 连续无图窗口数达到即停止测试
+  warmup_windows: 1 # 会话启动后跳过判定的窗口数（等首帧/抗抖动）
+  rtsp_url: "rtsp://192.168.3.109:554/12" # 交叉诊断通道（与 site 同设备）
+
 login:
   username: "admin"
-  password: "admin1"
+  password: "admin"
   remember: true
 
 timing:
@@ -17,19 +34,19 @@ timing:
   login_page_detect_ms: 5000
 
 log:
-  level: "INFO"
+  level: "INFO" # normal=INFO（默认）；调试模式: run_tests.py --debug 或 WEB_AUTO_LOG_LEVEL=DEBUG（采样逐拍数据入日志）
   file: "logs/app.log" # 统一日志根：app.log 全局滚动；每次运行另存 logs/runs/<run_id>.log
   rotation: "10 MB"
   retention: "7 days"
 
 # 设备接口（client/）：球机 CGI 接口，纯文本响应，user/pwd 拼在 URL 上做唯一鉴权
 device_api:
-  base_url: "http://192.168.3.108"
+  base_url: "http://192.168.3.109"
   timeout_ms: 5000
   retries: 2
   auth:
     user: "admin"
-    pwd: "admin1"
+    pwd: "admin"
 
 # 云台坐标换算（设备规格）：角度与变倍原生读数 <-> 物理量，判定层据此换算
 ptz_kinematics:

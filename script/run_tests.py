@@ -31,6 +31,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from config.logger import RUN_LOG_ENV, enable_run_log, logger, run_log_dir
+from config.logger import LOG_LEVEL_ENV, set_level
 from reporting.outputs import allure_root
 from reporting.run_context import (
     ALLURE_PACKAGE,
@@ -162,6 +163,11 @@ def main() -> int:
         help="只执行 pytest 并保留结果，不生成 HTML 报告",
     )
     parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="调试模式：日志切 DEBUG（runner 与 pytest 子进程，采样逐拍数据入日志）",
+    )
+    parser.add_argument(
         "--keep",
         type=int,
         default=10,
@@ -185,6 +191,9 @@ def main() -> int:
     run_log_path = run_log_dir() / f"{run_id}.log"
     env[RUN_LOG_ENV] = str(run_log_path)  # pytest 子进程按此追加 run 级日志
     enable_run_log(run_log_path)  # runner 进程自身的日志同写一份
+    if args.debug:
+        env[LOG_LEVEL_ENV] = "DEBUG"  # pytest 子进程切 DEBUG
+        set_level("DEBUG")  # runner 自身切 DEBUG
     env.setdefault("PYTHONIOENCODING", "utf-8")
 
     logger.info(f"run_id={run_id}，suite={args.suite}，产物目录={run_dir}")

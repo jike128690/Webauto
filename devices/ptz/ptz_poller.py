@@ -51,7 +51,7 @@ class PtzPoller:
         if query is None:
             query = PtzClient.from_config().get_position
         self.store = store if store is not None else PtzStore()
-        self._poller = Poller(query, self.store, level=level)
+        self._poller = Poller(self._with_debug_log(query), self.store, level=level)
         #: 需求管理入口：消费方（StopDetector 等）经此登记采样节奏
         self.manager = SamplingRequestManager(self._poller)
         self._thread: threading.Thread | None = None
@@ -107,6 +107,22 @@ class PtzPoller:
         self.stop()
 
     # ---- 内部 ----
+    @staticmethod
+    def _with_debug_log(query):
+        """query 包装：调试模式逐拍日志（DEBUG 级别，normal 模式零输出）。"""
+        if asyncio.iscoroutinefunction(query):
+            async def wrapped(*args, **kwargs):
+                position = await query(*args, **kwargs)
+                logger.debug(f"PTZ 采样: {position}")
+                return position
+        else:
+            def wrapped(*args, **kwargs):
+                position = query(*args, **kwargs)
+                logger.debug(f"PTZ 采样: {position}")
+                return position
+        return wrapped
+
+
     def _run_loop(self) -> None:
         """专线程主体：独立事件循环内跑 _serve，协程返回即自然收尾。"""
         self._loop = asyncio.new_event_loop()
