@@ -398,8 +398,12 @@ def preview() -> PreviewPage:
 
 
 @pytest.fixture(scope="session")
-def watchdog_service() -> WatchdogService:
-    """预览看门狗服务（BRT 轨且 enabled 才有；供验证用例读取判定结果）。"""
+def watchdog_service(preview) -> WatchdogService:
+    """预览看门狗服务（依赖 preview 保证 BRT/看门狗已按序建立）。
+
+    watchdog 用例按字母序先于 preview 用例收集，若不依赖 preview 夹具，
+    session 级 BRT 尚未启动时 _WATCHDOG_SERVICE 恒为 None 而被误判未启用。
+    """
     if _WATCHDOG_SERVICE is None:
         pytest.skip("预览看门狗未启用（runtime.mode!=brt 或 watchdog.enabled=false）")
     return _WATCHDOG_SERVICE

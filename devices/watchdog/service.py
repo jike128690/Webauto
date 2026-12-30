@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """看门狗总装：双通道 poller + 看门狗协程 + 停止控制，一行起停。
 
 起停顺序（与 conftest 夹具的 teardown 对齐）：
@@ -12,9 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from config.logger import logger
-from media.rtsp_source import RtspFrameSource
-
 from devices.web_preview import PreviewFrameStore
+from media.rtsp_source import RtspFrameSource
 
 from .frame_pollers import PreviewFramePoller, RtspFramePoller
 from .stop_controller import StopController
@@ -31,7 +29,7 @@ class WatchdogService:
         context: Any,
         *,
         rtsp_url: str | None,
-        page_interval_ms: float = 500,
+        page_interval_ms: float = 1000,
         rtsp_interval_ms: float = 2000,
         window_ms: float = 20000,
         min_valid_in_window: int = 3,
@@ -51,22 +49,25 @@ class WatchdogService:
         page_store = PreviewFrameStore(keep_frames=keep(page_interval_ms))
         self.page_store = page_store
         self._page_poller = PreviewFramePoller(
-            runtime, async_page, store=page_store,
-            interval_ms=page_interval_ms)
+            runtime, async_page, store=page_store, interval_ms=page_interval_ms
+        )
 
-        self._rtsp_source = (RtspFrameSource(rtsp_url)
-                             if rtsp_url else None)
+        self._rtsp_source = RtspFrameSource(rtsp_url) if rtsp_url else None
         self._rtsp_available = False
         rtsp_store: PreviewFrameStore | None = None
         self._rtsp_poller: RtspFramePoller | None = None
         if self._rtsp_source is not None:
             rtsp_store = PreviewFrameStore(keep_frames=keep(rtsp_interval_ms))
             self._rtsp_poller = RtspFramePoller(
-                runtime, self._rtsp_source, store=rtsp_store,
-                interval_ms=rtsp_interval_ms)
+                runtime,
+                self._rtsp_source,
+                store=rtsp_store,
+                interval_ms=rtsp_interval_ms,
+            )
 
         self._watchdog = PreviewWatchdog(
-            page_store, rtsp_store,
+            page_store,
+            rtsp_store,
             stop=self.stop_controller,
             close_page=context.close,
             window_ms=window_ms,
@@ -103,19 +104,20 @@ class WatchdogService:
         self._page_poller.start()
         if self._rtsp_poller is not None:
             self._rtsp_poller.start()
-        self._watchdog_task = self._runtime.spawn(
-            self._watchdog.run_forever())
+        self._watchdog_task = self._runtime.spawn(self._watchdog.run_forever())
         logger.info(
             "预览看门狗已启动（页面通道就绪，RTSP 通道{}）".format(
-                "就绪" if self._rtsp_available else "不可用"))
+                "就绪" if self._rtsp_available else "不可用"
+            )
+        )
 
     def stop(self) -> None:
         """按依赖逆序收尾（幂等；单项失败继续关下一项）。"""
         if self._watchdog_task is not None:
             try:
                 self._runtime.run(
-                    self._runtime.cancel_task(self._watchdog_task),
-                    timeout_s=10)
+                    self._runtime.cancel_task(self._watchdog_task), timeout_s=10
+                )
             except Exception as exc:
                 logger.warning(f"看门狗协程停止异常: {exc}")
             self._watchdog_task = None

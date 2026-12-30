@@ -15,6 +15,7 @@ from config import cfg
 pytestmark = [pytest.mark.e2e]
 
 VERDICT_TIMEOUT_MS = 80000   # 最长等到第 2 个判定窗口（warmup 1 + 判定 1）
+FIRST_SAMPLE_TIMEOUT_MS = 10000  # 等看门狗首拍落地（启动后第一拍需 ~1 个采样周期）
 
 
 @allure.epic("预览")
@@ -26,9 +27,12 @@ VERDICT_TIMEOUT_MS = 80000   # 最长等到第 2 个判定窗口（warmup 1 + �
 def test_watchdog_samples_and_verdicts(watchdog_service):
     """双通道持续采样且页面窗口判定为有图（RTSP 通道仅诊断）。"""
     with allure.step("页面通道持续采样（最新帧新鲜）"):
-        assert watchdog_service.page_store.is_fresh(
-            cfg.watchdog.page_interval_ms * 4 + 1000), \
-            "页面通道采样停滞：最新样本超出新鲜窗口"
+        fresh_window = cfg.watchdog.page_interval_ms * 4 + 1000
+        deadline = time.monotonic() + FIRST_SAMPLE_TIMEOUT_MS / 1000
+        while not watchdog_service.page_store.is_fresh(fresh_window):
+            if time.monotonic() >= deadline:
+                pytest.fail("页面通道采样停滞：最新样本超出新鲜窗口")
+            time.sleep(0.5)
 
     with allure.step(f"等待首个窗口判定结论（<= {VERDICT_TIMEOUT_MS}ms）"):
         deadline = time.monotonic() + VERDICT_TIMEOUT_MS / 1000

@@ -29,7 +29,7 @@ class WebPreviewPoller:
         source: FrameSource | None = None,
         selector: str | None = "#rtc_media_player",
         store: PreviewFrameStore | None = None,
-        interval_ms: float = 500,
+        interval_ms: float = 1000,
         min_width: int = 64,
         min_height: int = 64,
         min_non_black_ratio: float = 0.01,
@@ -46,7 +46,8 @@ class WebPreviewPoller:
         self.interval_s = interval_ms / 1000
         #: 判定逻辑（含阈值与帧差缓存）统一在 FrameHealthAnalyzer，供常驻链路共用
         self.analyzer = FrameHealthAnalyzer(
-            min_width=min_width, min_height=min_height,
+            min_width=min_width,
+            min_height=min_height,
             min_non_black_ratio=min_non_black_ratio,
             min_brightness=min_brightness,
         )
@@ -93,9 +94,12 @@ class WebPreviewPoller:
         detail = last.reason if last is not None else "尚未采到截图"
         raise TimeoutError(f"网页预览在 {timeout_ms:g}ms 内未正常出图: {detail}")
 
-    def poll_for(self, duration_ms: float, *,
-                 on_sample: Callable[[PreviewFrameHealth], None] | None = None
-                 ) -> list[PreviewFrameHealth]:
+    def poll_for(
+        self,
+        duration_ms: float,
+        *,
+        on_sample: Callable[[PreviewFrameHealth], None] | None = None,
+    ) -> list[PreviewFrameHealth]:
         """在当前线程采样一段时间，返回本次采样结果。"""
         if duration_ms <= 0:
             raise ValueError("duration_ms 必须为正数")
