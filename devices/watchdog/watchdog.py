@@ -1,15 +1,16 @@
-# -*- coding: utf-8 -*-
 """预览看门狗：20s 窗口判定页面出图，连续 2 个无图窗口停止测试会话。
 
 判定节奏（全参数可配）：
-    - 采样层由双通道 poller 常驻填充 store（页面 500ms / RTSP 2s 一拍）；
+    - 页面通道由常驻 poller 填充 store（500ms 一拍）；
+    - RTSP 通道直接消费 devices/rtsp 的 RtspInfoStore（流元数据探测样本，
+      15s 一拍，由 session 级 RtspStreamPoller 供数）；
     - 判定层（本模块）每 window_ms 醒一次，对窗口内样本判
       "有效帧数 >= min_valid_in_window"；
     - 连续 consecutive_windows 个无图窗口 -> 留证 -> 触发停止；
     - warmup_windows 个窗口跳过判定（会话刚启动/页面尚未首帧的抗抖动）。
 
-RTSP 通道不参与停止决策（只记诊断）：页面无图 + RTSP 有图 = 页面/浏览器层
-问题；两路都无图 = 设备未出流。
+RTSP 通道不参与停止决策（只记诊断）：页面无图 + RTSP 流正常 = 页面/浏览器层
+问题；页面无图且 RTSP 流异常 = 设备未出流或流服务异常。
 """
 
 import asyncio
@@ -34,10 +35,10 @@ class WatchdogVerdict:
     page_ok: bool
     page_valid: int
     page_total: int
-    rtsp_ok: bool | None      # None = RTSP 通道不可用（启动失败/未配置）
+    rtsp_ok: bool | None  # None = RTSP 通道不可用（启动失败/未配置）
     rtsp_valid: int
     rtsp_total: int
-    missed_windows: int       # 截至本窗口的连续无图计数
+    missed_windows: int  # 截至本窗口的连续无图计数
 
     def diagnose(self) -> str:
         """交叉诊断文本（停止时随证据归档）。"""
@@ -45,18 +46,21 @@ class WatchdogVerdict:
         if self.rtsp_ok is None:
             rtsp_desc = "RTSP 通道不可用"
         else:
-            rtsp_desc = "RTSP 有图" if self.rtsp_ok else "RTSP 无图"
+            rtsp_desc = ("RTSP 流正常" if self.rtsp_ok
+                         else "RTSP 流异常（探测失败/超时）")
         if self.page_ok:
             conclusion = "预览正常"
         elif self.rtsp_ok is None:
             conclusion = "页面无图（RTSP 通道不可用，无法交叉定位）"
         elif self.rtsp_ok:
-            conclusion = "页面无图但 RTSP 有图 -> 页面/浏览器层问题（WebRTC 断流）"
+            conclusion = "页面无图但 RTSP 流正常 -> 页面/浏览器层问题（WebRTC 断流）"
         else:
-            conclusion = "页面与 RTSP 均无图 -> 设备未出流，设备侧问题"
-        return (f"{page_desc}（{self.page_valid}/{self.page_total} 有效帧），"
-                f"{rtsp_desc}（{self.rtsp_valid}/{self.rtsp_total} 有效帧）"
-                f"；连续无图窗口 {self.missed_windows}。结论: {conclusion}")
+            conclusion = "页面无图且 RTSP 流异常 -> 设备未出流或流服务异常，设备侧问题"
+        return (
+            f"{page_desc}（{self.page_valid}/{self.page_total} 有效帧），"
+            f"{rtsp_desc}（{self.rtsp_valid}/{self.rtsp_total} 有效帧）"
+            f"；连续无图窗口 {self.missed_windows}。结论: {conclusion}"
+        )
 
 
 class PreviewWatchdog:
@@ -73,6 +77,7 @@ class PreviewWatchdog:
         min_valid_in_window: int = 3,
         consecutive_windows: int = 2,
         warmup_windows: int = 1,
+        rtsp_min_valid: int = 1,
         evidence_root: Path | None = None,
     ):
         """close_page=无图停止时关闭页面上下文的协程工厂（打断当前用例，
@@ -84,6 +89,7 @@ class PreviewWatchdog:
         self._window_ms = window_ms
         self._min_valid = min_valid_in_window
         self._consecutive = consecutive_windows
+        self._rtsp_min_valid = rtsp_min_valid
         self._evidence_root = evidence_root
         self._missed = 0
         self._warmups_left = warmup_windows
@@ -110,35 +116,46 @@ class PreviewWatchdog:
 
     # ---- 判定 ----
     def _judge_window(self, now_ms: float) -> WatchdogVerdict:
-        """窗口判定：窗口内样本有效计数 >= min_valid 即有图（stale 样本自然为 ok=False）。"""
+        """窗口判定：窗口内样本有效计数 >= min_valid 即有图。
+
+        页面通道按帧计数（500ms 一拍，阈值 3 帧容忍高丢拍率）；RTSP 通道按
+        探测次数计数（15s 一拍、20s 窗口期望 1~2 拍，阈值 rtsp_min_valid=1
+        即窗口内至少一次探测成功）。stale 样本自然为 ok=False。
+        """
         start_ms = now_ms - self._window_ms
         page_valid, page_total = self._count_ok(self.page_store, start_ms, now_ms)
         if self.rtsp_store is not None:
             rtsp_valid, rtsp_total = self._count_ok(self.rtsp_store, start_ms, now_ms)
-            rtsp_ok = rtsp_valid >= self._min_valid
+            rtsp_ok = rtsp_valid >= self._rtsp_min_valid
         else:
             rtsp_valid, rtsp_total, rtsp_ok = 0, 0, None
         page_ok = page_valid >= self._min_valid
         return WatchdogVerdict(
-            window_start_ms=start_ms, window_end_ms=now_ms,
-            page_ok=page_ok, page_valid=page_valid, page_total=page_total,
-            rtsp_ok=rtsp_ok, rtsp_valid=rtsp_valid, rtsp_total=rtsp_total,
+            window_start_ms=start_ms,
+            window_end_ms=now_ms,
+            page_ok=page_ok,
+            page_valid=page_valid,
+            page_total=page_total,
+            rtsp_ok=rtsp_ok,
+            rtsp_valid=rtsp_valid,
+            rtsp_total=rtsp_total,
             missed_windows=self._missed,
         )
 
     @staticmethod
     def _count_ok(store, start_ms: float, end_ms: float) -> tuple[int, int]:
         """窗口内样本数与有效样本数（快照拷贝，锁外统计）。"""
-        samples = [s for s in store.snapshot()
-                   if start_ms <= s.timestamp_ms <= end_ms]
+        samples = [s for s in store.snapshot() if start_ms <= s.timestamp_ms <= end_ms]
         return sum(1 for s in samples if s.ok), len(samples)
 
     # ---- 停止 ----
     async def _trigger_stop(self, verdict: WatchdogVerdict) -> None:
         """停止流程：留证 -> 置停止标志 -> 关页面（打断当前用例的下一步操作）。"""
-        reason = (f"预览无图: {verdict.diagnose()} "
-                  f"（窗口 [{verdict.window_start_ms:.0f}, "
-                  f"{verdict.window_end_ms:.0f}]ms）")
+        reason = (
+            f"预览无图: {verdict.diagnose()} "
+            f"（窗口 [{verdict.window_start_ms:.0f}, "
+            f"{verdict.window_end_ms:.0f}]ms）"
+        )
         logger.error(f"watchdog 触发停止: {reason}")
         self._save_evidence(verdict)
         self._stop.trigger(reason)
@@ -153,8 +170,7 @@ class PreviewWatchdog:
         if self._evidence_root is None:
             return
         try:
-            store = EvidenceStore(
-                self._evidence_root / time.strftime("%Y%m%d_%H%M%S"))
+            store = EvidenceStore(self._evidence_root / time.strftime("%Y%m%d_%H%M%S"))
             last_valid = None
             for sample in reversed(list(self.page_store.snapshot())):
                 if sample.ok:

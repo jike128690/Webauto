@@ -10,17 +10,27 @@ site:
 runtime:
   mode: brt
 
+# RTSP 流信息轮询（devices/rtsp）：ffprobe 周期探流，参数样本保存
+# （编码/分辨率/码率/帧率/GOP + 原始 JSON），并供看门狗交叉诊断取数
+rtsp:
+  url: "rtsp://192.168.3.109:554/12" # 与 site 同设备
+  info:
+    interval_ms: 15000 # 探流周期（每拍一次 ffprobe 握手，约 1~3s）
+    query_timeout_ms: 12000 # 单拍超时（ffprobe 内部 -timeout 8s 自保）
+    keep_frames: 6 # 保留样本数（15s 一拍约 90s 窗口）
+    gop_frames: 300 # 启动后后台估算 GOP 读帧数；0 = 不估算
+
 # 预览看门狗（tests/e2e）：页面无图（连续 consecutive_windows 个 20s 窗口内
-# 有效帧 < min_valid_in_window）即终止测试会话；RTSP 通道只做交叉诊断不参与停止
+# 有效帧 < min_valid_in_window）即终止测试会话；RTSP 交叉诊断数据取自
+# devices/rtsp 的 RtspInfoStore（cfg.rtsp），只诊断不参与停止
 watchdog:
   enabled: true
   page_interval_ms: 500 # 页面元素截图采样周期
-  rtsp_interval_ms: 2000 # RTSP 流采样周期
   window_ms: 20000 # 判定窗口
   min_valid_in_window: 3 # 窗口内有效帧下限（有图判定线）
   consecutive_windows: 2 # 连续无图窗口数达到即停止测试
   warmup_windows: 1 # 会话启动后跳过判定的窗口数（等首帧/抗抖动）
-  rtsp_url: "rtsp://192.168.3.109:554/12" # 交叉诊断通道（与 site 同设备）
+  rtsp_min_valid: 1 # RTSP 交叉诊断判定线：窗口内流探测成功次数下限
 
 login:
   username: "admin"

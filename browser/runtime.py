@@ -8,7 +8,7 @@
     BRT 专线程（唯一 asyncio 事件循环）
         async_playwright / browser / context / page 常驻于此；
         页面操作协程（经桥逐次执行）
-        PreviewFramePoller / RtspFramePoller 等 core Poller 常驻任务
+        PreviewFramePoller 等 core Poller 常驻任务
         （截图 query 与用例操作同住单线程 loop，天然互斥，线程安全自动成立）
 
 线程安全模型：

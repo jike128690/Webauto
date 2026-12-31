@@ -30,6 +30,7 @@ from config.logger import effective_level, logger
 from consumers import StopDetector
 from core.ptz import MirrorTracker
 from devices.ptz import PtzPoller
+from devices.rtsp import RtspStreamPoller
 from devices.watchdog import WatchdogService
 from reporting import (
     case_evidence_root,
@@ -275,6 +276,24 @@ def ptz_sampler(ptz_api: PtzClient):
         yield ptz
 
 
+@pytest.fixture(scope="session")
+def rtsp_info() -> RtspStreamPoller:
+    """RTSP 流信息轮询（session 级，独立于浏览器轨道）：ffprobe 周期探流。
+
+    流参数样本（编码/分辨率/码率/帧率/GOP + 原始 JSON）供用例断言与保存，
+    并作为看门狗的 RTSP 交叉诊断数据源；探测失败按 stale 呈现，不阻塞会话。
+    """
+    info = cfg.rtsp.info
+    with RtspStreamPoller(
+        cfg.rtsp.url,
+        interval_ms=info.interval_ms,
+        query_timeout_ms=info.query_timeout_ms,
+        keep_frames=info.keep_frames,
+        gop_frames=info.gop_frames,
+    ) as rtsp:
+        yield rtsp
+
+
 @pytest.fixture()
 def stop_detector(ptz_sampler: PtzPoller) -> StopDetector:
     """判停消费方：每用例新建（需求登记随用例进出释放，节奏自动回落）。"""
@@ -321,7 +340,7 @@ def _preview_sync():
 
 
 @pytest.fixture(scope="session")
-def preview() -> PreviewPage:
+def preview(rtsp_info: RtspStreamPoller) -> PreviewPage:
     """登录内网站点并进入实时预览，云台速度固定到阈值标定基准。
 
     浏览器轨道由 config runtime.mode 决定：
@@ -362,13 +381,13 @@ def preview() -> PreviewPage:
         if cfg.watchdog.enabled:
             watchdog = WatchdogService(
                 runtime, async_page, context,
-                rtsp_url=cfg.watchdog.rtsp_url,
+                rtsp_store=rtsp_info.store,
                 page_interval_ms=cfg.watchdog.page_interval_ms,
-                rtsp_interval_ms=cfg.watchdog.rtsp_interval_ms,
                 window_ms=cfg.watchdog.window_ms,
                 min_valid_in_window=cfg.watchdog.min_valid_in_window,
                 consecutive_windows=cfg.watchdog.consecutive_windows,
                 warmup_windows=cfg.watchdog.warmup_windows,
+                rtsp_min_valid=cfg.watchdog.rtsp_min_valid,
                 evidence_root=case_evidence_root("watchdog"),
             )
             watchdog.start()

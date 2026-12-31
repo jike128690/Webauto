@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""预览看门狗单测：停止控制器/窗口判定/连续窗口触发/双通道 poller query。"""
+"""预览看门狗单测：停止控制器/窗口判定/连续窗口触发/页面 poller query。"""
 
 import asyncio
 import time
@@ -10,12 +10,9 @@ import pytest
 
 from devices.web_preview import PreviewFrameHealth, PreviewFrameStore
 from devices.web_preview.frame_health import FrameHealthAnalyzer
+from devices.rtsp import RtspStreamInfo
 from devices.watchdog import StopController
-from devices.watchdog.frame_pollers import (
-    MEDIA_PLAYER,
-    PreviewFramePoller,
-    RtspFramePoller,
-)
+from devices.watchdog.frame_pollers import MEDIA_PLAYER, PreviewFramePoller
 from devices.watchdog.watchdog import PreviewWatchdog
 from media.base import Frame
 
@@ -107,37 +104,18 @@ def test_preview_frame_poller_query_raises_on_screenshot_failure():
         asyncio.run(poller._query())
 
 
-class FakeSyncSource:
-    """FrameSource 协议桩：capture 返回预置帧。"""
-
-    def __init__(self, frame: Frame):
-        self._frame = frame
-
-    def start(self):
-        pass
-
-    def stop(self):
-        pass
-
-    def capture(self) -> Frame:
-        return self._frame
-
-
-def test_rtsp_frame_poller_query_returns_valid_health():
-    source = FakeSyncSource(Frame(time.time() * 1000, _png_image(), "rtsp"))
-    poller = RtspFramePoller(runtime=None, source=source)
-    health = asyncio.run(poller._query())
-    assert health.ok
-    assert health.frame.source == "rtsp"
-
-
 # ---- 窗口判定与触发 ----
 
-def _feed(store: PreviewFrameStore, count: int, *, ok: bool):
+def _feed(store, count: int, *, ok: bool, info: bool = False):
+    """向 store 灌样本；info=True 灌 RtspStreamInfo（流探测样本），否则预览帧。"""
     now = time.time() * 1000
     for index in range(count):
-        store.append(PreviewFrameHealth(
-            now - (count - index), ok, "画面有效" if ok else "疑似黑屏"))
+        if info:
+            store.append(RtspStreamInfo(
+                now - (count - index), ok, "流参数正常" if ok else "探测失败"))
+        else:
+            store.append(PreviewFrameHealth(
+                now - (count - index), ok, "画面有效" if ok else "疑似黑屏"))
 
 
 def test_watchdog_window_judges_by_valid_count():
@@ -147,11 +125,11 @@ def test_watchdog_window_judges_by_valid_count():
         page_store, rtsp_store, stop=StopController(),
         window_ms=20000, min_valid_in_window=3, consecutive_windows=2)
     _feed(page_store, 5, ok=False)
-    _feed(rtsp_store, 5, ok=True)
+    _feed(rtsp_store, 5, ok=True, info=True)
     verdict = watchdog._judge_window(time.time() * 1000)
     assert not verdict.page_ok and verdict.page_valid == 0
     assert verdict.rtsp_ok and verdict.rtsp_valid == 5
-    assert "页面无图但 RTSP 有图" in verdict.diagnose()
+    assert "页面无图但 RTSP 流正常" in verdict.diagnose()
 
 
 def test_watchdog_window_ok_when_enough_valid_samples():

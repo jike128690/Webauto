@@ -39,11 +39,15 @@ class PreviewFrameStore:
         if max_age_ms is not None and max_age_ms < 0:
             raise ValueError("max_age_ms 不能为负数")
         with self._lock:
+            # stale 优先于空缓存：首拍就失败（从未 append 过）也能报出失败原因
+            if self._stale:
+                raise PreviewFrameStaleError(
+                    self._stale_reason or "网页预览截图失败（尚无有效样本）")
             if not self._items:
                 raise PreviewFrameStaleError("尚无网页预览截图")
             item = self._items[-1]
-            if self._stale or not item.ok:
-                raise PreviewFrameStaleError(self._stale_reason or item.reason)
+            if not item.ok:
+                raise PreviewFrameStaleError(item.reason)
             if max_age_ms is not None:
                 age_ms = time.time() * 1000 - item.timestamp_ms
                 if age_ms < 0:
